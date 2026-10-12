@@ -56,7 +56,7 @@ export function createAccountProbe(api){
 
 export function createAccountMessageHandler(api,session){
  return async(request,sender)=>{
-  const trusted=sender?.id===api.runtime.id&&['ui/index.html','ui/popup.html'].some(p=>sender.url?.split('#')[0]===api.runtime.getURL(p));
+  const trusted=sender?.id===api.runtime.id&&['ui/index.html','ui/popup.html','suite/index.html','suite/popup.html'].some(p=>sender.url?.split('#')[0]===api.runtime.getURL(p));
   if(!trusted)return {status:'failed',reason:'UNTRUSTED_SENDER'};
   if(request?.type!=='blue-friends:account-refresh')return {status:'failed',reason:'UNKNOWN_MESSAGE'};
   const account=await session.refresh();

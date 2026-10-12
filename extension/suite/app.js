@@ -7,6 +7,8 @@ import {mountHotspots} from './hotspots-ui.js';
 import {mountXHotspots} from './x-hotspots-ui.js';
 import {openDatabase} from '../src/storage/database.js';
 import {relationshipStatistics} from '../src/core/statistics.js';
+import {paintAvatar} from '../ui/avatar.js';
+import {cachedDisplayProfile} from '../ui/account-display.js';
 
 const api=globalThis.chrome,root=document.querySelector('#workspace'),status=document.querySelector('#global-status');
 const titles={overview:'工作台',relations:'关系管理',history:'关系历史',library:'素材收藏',hotspots:'国内热点',xhotspots:'X 中文榜',interactions:'互动排名',insights:'内容与账号分析',filters:'信息流过滤',studio:'发帖助手',creator:'创作与卡片',share:'关系分享卡',publish:'发布中心',ai:'AI / API 设置',backup:'关系备份与恢复',settings:'设置与功能状态'};
@@ -15,7 +17,21 @@ const elem=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.
 const message=t=>status.textContent=t;
 async function openX(){await api.tabs.create({url:'https://x.com/home'})}
 document.querySelector('#open-x').onclick=()=>openX().catch(e=>message(e.message));
-document.querySelector('#connect-x').onclick=async()=>{try{const r=await api.runtime.sendMessage({type:'blue-friends:connection-open'});if(r?.status==='failed')throw Error(r.reason);message('已打开账号连接页，请按页面提示完成识别。')}catch(e){message('打开连接失败：'+e.message)}};
+// 右上角显示当前 X 账号：先用上次识别的缓存，再向后台确认一次（只读识别，不触发检测）。
+const accountChip=document.querySelector('#x-account'),connectButton=document.querySelector('#connect-x');let accountIdentified=false,accountBusy=false,lastAccountCheck=0;
+function showAccount(profile,text){if(!profile){accountChip.hidden=true;return}accountChip.hidden=false;accountChip.querySelector('[data-account-name]').textContent=profile.name||profile.handle;accountChip.querySelector('[data-account-detail]').textContent=text;accountChip.title='@'+profile.handle;paintAvatar(accountChip.querySelector('[data-account-avatar]'),profile)}
+async function refreshAccount(manual=false){if(accountBusy||!api?.runtime?.sendMessage)return;accountBusy=true;lastAccountCheck=Date.now();
+ let cached=null;try{cached=cachedDisplayProfile(await api.storage.local.get('blue-friends:last-profile'))}catch{}
+ if(cached&&!accountIdentified)showAccount(cached,'@'+cached.handle+' · 正在确认…');
+ try{const r=await api.runtime.sendMessage({type:'blue-friends:account-refresh'}),account=r?.account;
+  if(r?.status==='ok'&&account?.status==='identified'){accountIdentified=true;showAccount(account.profile,'@'+account.profile.handle+(manual?' · 已重新识别':' · 已登录'));connectButton.textContent='重新识别'}
+  else{accountIdentified=false;const why=account?.reason||r?.reason;if(cached)showAccount(cached,'@'+cached.handle+(why==='OPEN_X_REQUIRED'?' · 打开 X 后确认':' · 上次识别'));else showAccount(null);connectButton.textContent=cached?'重新识别':'连接 X 账号';if(manual&&!cached)message(why==='OPEN_X_REQUIRED'?'请先在 Chrome 打开并登录 x.com，再点重新识别。':'暂时没识别到 X 账号，请确认 x.com 已登录后重试。')}
+ }catch{if(cached)showAccount(cached,'@'+cached.handle+' · 上次识别')}
+ finally{accountBusy=false}}
+connectButton.onclick=async()=>{if(accountIdentified||!accountChip.hidden){message('正在识别 X 账号…');await refreshAccount(true);if(accountIdentified)message('');return}
+ try{const r=await api.runtime.sendMessage({type:'blue-friends:connection-open'});if(r?.status==='failed')throw Error(r.reason);message('已打开账号连接页，登录 X 后回到这里会自动识别。')}catch(e){message('打开连接失败：'+e.message)}};
+window.addEventListener('focus',()=>{if(Date.now()-lastAccountCheck>15000)void refreshAccount()});
+void refreshAccount();
 document.querySelector('#version').textContent='v'+(api?.runtime?.getManifest?.().version??'开发版');
 const query=new URLSearchParams(location.search);if(!location.hash&&titles[query.get('view')])history.replaceState(null,'',location.pathname+location.search+'#'+query.get('view'));
 function feature(name,text,route,label='已整合'){const c=elem('section',null,'feature-card');c.append(elem('span',label,'badge'),elem('h3',name),elem('p',text));const a=elem('a','进入 →');a.href='#'+route;c.append(a);return c}
