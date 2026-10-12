@@ -47,6 +47,8 @@ async function main() {
     await context.route(/^https?:\/\//, route => route.abort('internetdisconnected'));
     context.on('page', page => page.on('pageerror', error => report.errors.push(error.stack || error.message)));
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', {timeout: 20000});
+    // 后台模块加载完成前 chrome.storage 还不可用，先等它就绪。
+    for (let i = 0; i < 50 && !(await worker.evaluate(() => !!globalThis.chrome?.storage?.local)); i++) await new Promise(r => setTimeout(r, 100));
     const extensionId = new URL(worker.url()).host, fixture = syntheticState(Date.now());
     await worker.evaluate(async ({key, fixture}) => { await chrome.storage.local.set({[key]: fixture}); }, {key: KEY, fixture});
     const page = await context.newPage();

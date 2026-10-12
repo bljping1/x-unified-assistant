@@ -1,0 +1,42 @@
+import './growth-core.js';
+const G = globalThis.XSuiteGrowthCore;
+export const GROWTH_KEY = 'xSuite.growth.v1';
+export const GROWTH_GET_MESSAGE = 'X_SUITE_GROWTH_GET';
+export const GROWTH_OBSERVE_MESSAGE = 'X_SUITE_GROWTH_OBSERVE';
+
+export function installGrowth(api, { now = Date.now } = {}) {
+  let queue = Promise.resolve();
+  async function readState() {
+    const stored = (await api.storage.local.get(GROWTH_KEY))[GROWTH_KEY];
+    if (stored && (stored.version !== 1 || !stored.accounts || typeof stored.accounts !== 'object' || Array.isArray(stored.accounts))) throw Error('成长存储结构异常，已保留原数据');
+    return stored ? structuredClone(stored) : G.emptyState();
+  }
+  function fromSuite(sender) {
+    try {
+      const target = new URL(api.runtime.getURL('suite/index.html')), source = new URL(sender?.url);
+      return sender.id === api.runtime.id && (sender.frameId == null || sender.frameId === 0) && source.protocol === target.protocol && source.host === target.host && source.pathname === target.pathname;
+    } catch { return false; }
+  }
+  async function process(message, sender) {
+    if (message.type === GROWTH_GET_MESSAGE) {
+      if (!fromSuite(sender)) throw Error('成长看板只能从助手主页面读取');
+      const state = await readState(), at = now();
+      const viewer = G.handle(message.viewer) || undefined;
+      return { ok: true, growth: G.growth(state, { viewer, days: message.days }, at), circle: G.circle(state, { viewer, days: message.days, tier: message.tier, board: message.board }, at) };
+    }
+    if (sender?.id !== api.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || new URL(sender.url).origin !== 'https://x.com') throw Error('成长数据来源异常');
+    if (!G.handle(message.viewer)) throw Error('成长数据账号异常');
+    const state = await readState();
+    G.apply(state, message.viewer, message.batch, now());
+    if (JSON.stringify(state).length > 9000000) throw Error('成长记录容量已满，已有数据保留');
+    await api.storage.local.set({ [GROWTH_KEY]: state });
+    return { ok: true };
+  }
+  const listener = (message, sender, reply) => {
+    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE].includes(message?.type)) return false;
+    const run = queue.then(() => process(message, sender)); queue = run.catch(() => {});
+    run.then(reply, e => reply({ ok: false, error: e.message || '成长数据读取失败' })); return true;
+  };
+  api.runtime.onMessage.addListener(listener);
+  return { dispose() { api.runtime.onMessage.removeListener(listener); } };
+}

@@ -1,10 +1,10 @@
 /* MAIN world: passive observation of responses X already requests. No requests of our own. */
 (() => {
   'use strict';
-  const C = globalThis.XSuiteInteractionsCore, SOURCE = 'x-suite-interactions-v1';
+  const C = globalThis.XSuiteInteractionsCore, G = globalThis.XSuiteGrowthCore, SOURCE = 'x-suite-interactions-v1';
   if (!C || globalThis.__xSuiteInteractionsHook || location.origin !== 'https://x.com') return;
   globalThis.__xSuiteInteractionsHook = true;
-  let viewer = '', route = '', generation = 0, sequence = 0, lastRequestAt = 0, pending = [], ready = false, flushTimer;
+  let viewer = '', route = '', generation = 0, sequence = 0, lastRequestAt = 0, pending = [], growthPending = [], ready = false, flushTimer;
   const session = crypto.randomUUID();
   const readViewer = () => {
     const links = document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"]'); if (links.length !== 1) return null;
@@ -13,14 +13,17 @@
   };
   function scope() {
     const next = readViewer(), href = location.href;
-    if (next !== viewer || href !== route) { viewer = next; route = href; generation++; pending = []; }
+    if (next !== viewer || href !== route) { viewer = next; route = href; generation++; pending = []; growthPending = []; }
     return { viewer, route, generation, session };
   }
   const same = pin => { const current = scope(); return !!pin.viewer && ['viewer', 'route', 'generation', 'session'].every(k => pin[k] === current[k]); };
-  const supported = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && /\/(HomeTimeline|HomeLatestTimeline|ListLatestTweetsTimeline|ListTweetsTimeline|TweetDetail|TweetResultByRestId|UserTweets|UserTweetsAndReplies|SearchTimeline)(?:[/?]|$)/.test(u.pathname); } catch { return false; } };
-  function flush() { clearTimeout(flushTimer); flushTimer = null; if (!ready) return; const items = pending; pending = []; for (const item of items) if (same(item)) window.postMessage({ source: SOURCE, type: 'observations', ...item }, location.origin); }
+  const supported = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && /\/(HomeTimeline|HomeLatestTimeline|ListLatestTweetsTimeline|ListTweetsTimeline|TweetDetail|TweetResultByRestId|UserTweets|UserTweetsAndReplies|SearchTimeline|UserByScreenName|UserByRestId)(?:[/?]|$)/.test(u.pathname); } catch { return false; } };
+  function flush() { clearTimeout(flushTimer); flushTimer = null; if (!ready) return; const items = pending; pending = []; for (const item of items) if (same(item)) window.postMessage({ source: SOURCE, type: 'observations', ...item }, location.origin);
+    const growth = growthPending; growthPending = []; for (const item of growth) if (same(item)) window.postMessage({ source: SOURCE, type: 'growth', ...item }, location.origin); }
   function publish(payload, pin, limited = false) {
     if (!same(pin)) return;
+    // 成长看板只读取同一份响应里的公开计数，不另发请求。
+    if (G && payload) try { const g = G.extract(payload); if (g.posts.length || g.users.length) { growthPending.push({ ...pin, observationId: ++sequence, growth: g }); if (growthPending.length > 6) growthPending.shift(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150); } } catch {}
     const batch = { ...C.extract(payload), requestedAt: pin.requestedAt }; batch.truncated ||= limited; if (!batch.posts.length && !batch.users.length && !batch.truncated) return;
     pending.push({ ...pin, observationId: ++sequence, batch }); if (pending.length > 4) { pending.shift(); batch.truncated = true; }
     clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150);

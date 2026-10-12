@@ -10,3 +10,9 @@ installXHotspots(chrome);
 
 import {installInteractions} from './interactions-background.js';
 installInteractions(chrome);
+
+import {installGrowth} from './growth-background.js';
+installGrowth(chrome);
+
+import {installAihot} from './aihot-background.js';
+installAihot(chrome);

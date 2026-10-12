@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X 统一助手",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "整合 X 关系管理、双向标签、国内热点、素材收藏、信息流过滤、AI 分析与创作、多平台卡片分发。无 Web3。",
   "icons": {
     "16": "assets/icons/icon-16.png",
@@ -20,6 +20,7 @@
   "options_page": "suite/index.html",
   "host_permissions": [
     "https://newsnow.busiyi.world/*",
+    "https://aihot.news/*",
     "https://xbangdan.com/*",
     "https://x.com/*",
     "https://twitter.com/*",
@@ -33,7 +34,7 @@
     "https://api.openai.com/*"
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.deepseek.com https://api.openai.com blob: data: https://cdn.syndication.twimg.com https://pbs.twimg.com https://video.twimg.com https://newsnow.busiyi.world https://xbangdan.com; img-src 'self' data: blob: https:; media-src 'self' blob: data: https://video.twimg.com"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.deepseek.com https://api.openai.com blob: data: https://cdn.syndication.twimg.com https://pbs.twimg.com https://video.twimg.com https://newsnow.busiyi.world https://xbangdan.com https://aihot.news; img-src 'self' data: blob: https:; media-src 'self' blob: data: https://video.twimg.com"
   },
   "permissions": [
     "storage",
@@ -112,6 +113,7 @@
       ],
       "js": [
         "suite/interactions-core.js",
+        "suite/growth-core.js",
         "suite/interactions-hook.js"
       ],
       "run_at": "document_start",
@@ -123,7 +125,9 @@
       ],
       "js": [
         "suite/interactions-core.js",
-        "suite/interactions-content.js"
+        "suite/interactions-content.js",
+        "suite/growth-core.js",
+        "suite/growth-content.js"
       ],
       "css": [
         "suite/interactions.css"

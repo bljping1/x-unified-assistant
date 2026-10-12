@@ -11,7 +11,7 @@ export const STUDIO_STYLES = Object.freeze([
   { id: 'ask', label: '互动提问派', hint: '抛个观点再反问，引导评论', rule: '先给一个鲜明但不极端的观点，最后用一个具体的问题把话题抛给读者，引导大家评论。' },
 ]);
 export const STUDIO_SOURCES = Object.freeze([
-  { id: 'weibo', label: '微博' }, { id: 'zhihu', label: '知乎' }, { id: 'baidu', label: '百度' }, { id: 'douyin', label: '抖音' }, { id: 'x', label: 'X热帖' },
+  { id: 'weibo', label: '微博' }, { id: 'zhihu', label: '知乎' }, { id: 'baidu', label: '百度' }, { id: 'douyin', label: '抖音' }, { id: 'x', label: 'X热帖' }, { id: 'aihot', label: 'AI热点' },
 ]);
 const DRAFTS_KEY = 'xSuite.studio.drafts.v1', CREATOR_KEY = 'xSuiteCreatorDraftV1', MAX_DRAFTS = 30;
 const ERRORS = {
@@ -74,7 +74,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     doc.head.append(css);
   }
   let disposed = false, style = 'mine', length = 'short', topic = null, tab = 'all', busy = false, requestId = null;
-  let feeds = { weibo: [], zhihu: [], baidu: [], douyin: [], x: [] };
+  let feeds = { weibo: [], zhihu: [], baidu: [], douyin: [], x: [], aihot: [] };
   const wrap = make('div', 'studio');
   // —— 左：写作区 ——
   const left = make('section', 'panel');
@@ -113,7 +113,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     const b = make('button', 'studio-chip', label); b.type = 'button'; b.dataset.tab = id; b.onclick = () => { tab = id; paintFeed(); }; tabs.append(b);
   }
   const feedStatus = make('p', 'muted', '正在读取热点…'), feed = make('div', 'studio-feed');
-  right.append(head, make('p', 'muted', '微博、知乎、百度、抖音来自 NewsNow 公开榜单；X热帖来自 X 中文榜。'), tabs, feedStatus, feed);
+  right.append(head, make('p', 'muted', '微博、知乎、百度、抖音来自 NewsNow 公开榜单；X热帖来自 X 中文榜；AI热点来自 aihot.news 公开接口（多源热点 + 精选，个人使用）。'), tabs, feedStatus, feed);
   wrap.append(left, right); root.replaceChildren(wrap);
 
   const say = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
@@ -131,6 +131,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   linkBox.addEventListener('change', () => { if (topic?.url && output.value.trim()) { output.value = withLink(output.value, topic.url, linkBox.checked); paint(); } });
   const toTopic = item => item.kind === 'x'
     ? { source: 'X热帖', rank: item.rank, title: item.text, extra: `作者：${item.name}（@${item.handle}）${item.views ? `，浏览 ${item.views}` : ''}`, url: item.url }
+    : item.kind === 'aihot' ? { source: item.sourceLabel, rank: item.rank, title: item.title, extra: [item.summary, item.sourceCount ? `${item.sourceCount} 个来源在讨论` : '', item.origin ? `原始来源：${item.origin}` : ''].filter(Boolean).join('\n'), url: item.url }
     : { source: item.sourceLabel, rank: item.rank, title: item.title, extra: '', url: item.url };
   function itemsFor(id) {
     if (id !== 'all') return feeds[id];
@@ -145,8 +146,10 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
       const box = make('article', 'studio-item'), meta = make('div', 'studio-meta');
       meta.append(make('b', '', item.kind === 'x' ? 'X热帖' : item.sourceLabel), make('span', '', `#${item.rank}`));
       if (item.kind === 'x') meta.append(make('span', '', `@${item.handle}${item.viewsPerHour ? ` · ${Math.round(item.viewsPerHour)}/时` : ''}`));
+      if (item.kind === 'aihot') meta.append(make('span', '', [item.category, item.sourceCount ? `${item.sourceCount} 源` : '', item.score != null ? `${item.score} 分` : ''].filter(Boolean).join(' · ')));
       if (item.url) { const a = make('a', '', '打开原文 ↗'); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; meta.append(a); }
       const title = make('div', 'studio-title', item.kind === 'x' ? item.text : item.title);
+      if (item.kind === 'aihot' && item.summary) title.title = item.summary;
       const row = make('div', 'studio-row'), use = make('button', 'studio-small primary', '用这条写'), add = make('button', 'studio-small', '插入要点');
       use.type = add.type = 'button';
       use.onclick = () => { topic = toTopic(item); paint(); void run(); };
@@ -156,10 +159,15 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     if (!list.length) feed.append(make('p', 'muted', tab === 'all' ? '暂时没有热点，点右上「刷新」。' : '这个平台暂时没有数据，点右上「刷新」。'));
   }
   const send = message => api.runtime.sendMessage(message);
-  function accept(domestic, x) {
+  function accept(domestic, x, ai) {
+    // AIHOT：先多源热点事件，再补精选条目（去掉重复标题）。
+    if (ai?.ok) { const d = ai.data || {}, seen = new Set(), list = [];
+      for (const t of d.topics || []) { seen.add(t.title); list.push({ ...t, kind: 'aihot', sourceLabel: 'AI热点', origin: (t.sources || []).slice(0, 3).join('、') }); }
+      for (const t of d.items || []) if (!seen.has(t.title)) list.push({ ...t, kind: 'aihot', sourceLabel: 'AI精选', origin: t.source });
+      feeds.aihot = list.slice(0, 50).map((t, i) => ({ ...t, rank: i + 1 })); }
     if (domestic?.ok) for (const s of domestic.sources || []) if (feeds[s.id]) feeds[s.id] = (s.items || []).slice(0, 50).map(i => ({ ...i, kind: 'cn', sourceLabel: { weibo: '微博热搜', zhihu: '知乎热榜', baidu: '百度热搜', douyin: '抖音热榜' }[s.id] }));
     if (x?.ok) { const b = x.data?.boards || {}; feeds.x = (b.rate?.length ? b.rate : b.views || []).slice(0, 50).map(i => ({ ...i, kind: 'x' })); }
-    const fails = [domestic?.ok ? null : '国内热点', x?.ok ? null : 'X 热帖'].filter(Boolean);
+    const fails = [domestic?.ok ? null : '国内热点', x?.ok ? null : 'X 热帖', ai?.ok ? null : 'AI热点'].filter(Boolean);
     feedStatus.textContent = fails.length ? `${fails.join('、')}暂时读取失败，可点刷新重试。` : `已更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })}`;
     paintFeed();
   }
@@ -167,9 +175,10 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     refresh.disabled = true; feedStatus.textContent = force ? '正在刷新…' : '正在读取热点…';
     const settle = p => p.then(v => v, e => ({ ok: false, error: e?.message }));
     try {
-      const domestic = force ? await settle(send({ type: 'X_SUITE_HOTSPOTS_REFRESH', ...(tab !== 'all' && tab !== 'x' ? { source: tab } : {}), force: true })) : await settle(send({ type: 'X_SUITE_HOTSPOTS_GET' }));
+      const domestic = force ? await settle(send({ type: 'X_SUITE_HOTSPOTS_REFRESH', ...(['weibo', 'zhihu', 'baidu', 'douyin'].includes(tab) ? { source: tab } : {}), force: true })) : await settle(send({ type: 'X_SUITE_HOTSPOTS_GET' }));
       const x = force && (tab === 'all' || tab === 'x') ? await settle(send({ type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: true })) : await settle(send({ type: 'X_SUITE_X_HOTSPOTS_GET' }));
-      if (!disposed) accept(domestic, x);
+      const ai = await settle(send({ type: force && (tab === 'all' || tab === 'aihot') ? 'X_SUITE_AIHOT_REFRESH' : 'X_SUITE_AIHOT_GET' }));
+      if (!disposed) accept(domestic, x, ai);
     } finally { refresh.disabled = false; }
   }
   refresh.onclick = () => void load(true);
