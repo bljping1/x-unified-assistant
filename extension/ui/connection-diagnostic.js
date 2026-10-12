@@ -2,7 +2,7 @@ import {accountReadDeadline} from '../src/extension/account-session.js';
 const codes=new Set(['ACCOUNT_NAVIGATION_UNAVAILABLE','PERMISSION_REQUIRED','OPEN_X_REQUIRED','ACCOUNT_CONFLICT','PAGE_CHANGED','ACCOUNT_REGION_UNAVAILABLE','ACCOUNT_REGION_MISMATCH','ACCOUNT_READ_TIMEOUT','ACCOUNT_READ_FAILED','ACCOUNT_NOT_READY','ACCOUNT_CHANGED','IDENTITY_CONFLICT','IDENTITY_NOT_FOUND']);
 // Strict allowlist: never serialize API responses, profile fields or error messages.
 export function connectionDiagnostic({reason,version,permission}={}){
- return ['蓝朋友连接诊断 v1',`插件版本：${/^\d+(\.\d+){1,3}$/.test(version)?version:'未知'}`,`失败代码：${codes.has(reason)?reason:'UNKNOWN'}`,`X 网站权限：${permission===true?'已授权':permission===false?'未授权':'未能读取'}`,'不含账号资料、页面地址或登录凭据。'].join('\n');
+ return ['X 统一助手连接诊断 v1',`插件版本：${/^\d+(\.\d+){1,3}$/.test(version)?version:'未知'}`,`失败代码：${codes.has(reason)?reason:'UNKNOWN'}`,`X 网站权限：${permission===true?'已授权':permission===false?'未授权':'未能读取'}`,'不含账号资料、页面地址或登录凭据。'].join('\n');
 }
 export function mountConnectionDiagnostic(host,{api=globalThis.chrome}={}){
  const node=document.createElement('div');node.hidden=true;node.dataset.connectionDiagnostic='';

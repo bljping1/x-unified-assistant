@@ -15,8 +15,8 @@ const payload = { data: { users: [graphUser('mutual', { following: true, followe
 (async () => {
   await fs.mkdir(output, { recursive: true });
   const fixture = await fs.mkdtemp(path.join(output, 'fixture-extension-')), profile = await fs.mkdtemp(path.join(os.tmpdir(), 'follow-status-profile-'));
-  for (const file of ['content.js', 'content.css', 'relationship-parser.js', 'page-hook.js']) await fs.copyFile(path.join(root, 'extension/vendor/follow-status', file), path.join(fixture, file));
-  await fs.copyFile(path.join(root, 'extension/src/extension/x-inline.js'), path.join(fixture, 'x-inline.js'));
+  for (const file of ['content.js', 'content.css', 'relationship-parser.js', 'page-hook.js']) await fs.copyFile(path.join(root, 'extension/src/relation-tags', file), path.join(fixture, file));
+  await fs.writeFile(path.join(fixture, 'x-inline.js'), '/* 旧内联徽章已移除 */');
   await fs.writeFile(path.join(fixture, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Offline follow relationship UI', version: '1.0.0', permissions: ['storage'], background: { service_worker: 'worker.js' }, content_scripts: [{ matches: ['https://x.com/*'], js: ['relationship-parser.js', 'page-hook.js'], world: 'MAIN', run_at: 'document_start' }, { matches: ['https://x.com/*'], js: ['content.js'], css: ['content.css'], run_at: 'document_idle' }, { matches: ['https://x.com/*'], js: ['x-inline.js'], run_at: 'document_idle' }] }));
   await fs.writeFile(path.join(fixture, 'worker.js'), `globalThis.messages=[];chrome.runtime.onMessage.addListener((m,s,reply)=>{messages.push(m);reply(m.type==='blue-friends:inline-person'?{status:'error',reason:'TARGET_UNVERIFIED'}:{status:'ok',accountId:'fixture',favorites:[],unconnected:[],restricted:[],lostBlue:[]});});`);
   const context = await chromium.launchPersistentContext(profile, { executablePath, headless: true, viewport: { width: 1280, height: 1000 }, args: [`--disable-extensions-except=${fixture}`, `--load-extension=${fixture}`, '--disable-background-networking', '--disable-component-update'] });

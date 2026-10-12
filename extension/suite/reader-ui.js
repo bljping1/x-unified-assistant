@@ -201,7 +201,7 @@ export function mountReader(root, { view = 'library' } = {}) {
     const controls = el('div', null, 'reader-controls'); controls.append(button('采集最近 X 页已加载内容', async () => { const r = await send('X_SUITE_READER_SCAN_ACTIVE'); account = r.account; await refresh(); notice(`已保存 ${r.count} 条样本；没有滚动或获取未加载内容`); }, true), button('刷新本机数据', refresh));
     wrapper.replaceChildren(head, el('p', '手动采集你已经打开的页面。数据和私有备注按登录观察账号分开保存；列表样本不用于推断谁取关了你。', 'reader-muted'), controls, status);
     if (!state.data) wrapper.append(empty('先打开并登录 X，点帖子旁“收藏”或“采集已加载”。首次采集后会建立账号资料空间。'), backupControls());
-    else { wrapper.append(view === 'insights' ? insightView() : view === 'filters' ? filtersView() : library()); if (view === 'library') wrapper.append(backupControls(), el('p', '容量：每账号最多 300 帖、100 份作者资料、200 个备注；保留最近 60 次采集与 100 条拦截记录。到达帖子上限时优先保留收藏。备份不包含 AI 凭证或蓝朋友关系库。', 'reader-muted')); }
+    else { wrapper.append(view === 'insights' ? insightView() : view === 'filters' ? filtersView() : library()); if (view === 'library') wrapper.append(backupControls(), el('p', '容量：每账号最多 300 帖、100 份作者资料、200 个备注；保留最近 60 次采集与 100 条拦截记录。到达帖子上限时优先保留收藏。备份不包含 AI 凭证或关系管理数据。', 'reader-muted')); }
   }
   const storageChanged = (changes, area) => { if (area !== 'local' || !changes['xSuite.reader.v1'] || refreshTimer || disposed) return; refreshTimer = setTimeout(() => { refreshTimer = null; refresh().catch(e => notice(e.message, true)); }, 500); };
   chrome.storage.onChanged.addListener(storageChanged);

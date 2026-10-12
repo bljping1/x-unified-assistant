@@ -34,7 +34,7 @@
   font-weight: 750;
 }
 .x-follow-status[data-busy="true"] { opacity: .55; }
-/* The retired Blue Friends brand button must stay hidden, including mounts
+/* The retired inline brand button must stay hidden, including mounts
    left by an already-open tab from before the extension reloaded. */
 span[data-bf-inline] { display: none !important; }
 @media (max-width: 480px) {

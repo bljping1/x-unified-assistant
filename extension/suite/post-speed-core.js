@@ -1,4 +1,4 @@
-/* Average-views badge inspired by X Viral Monitor (MIT); see SOURCES.md. */
+/* Average-views badge. Third-party MIT notice: see licenses/THIRD-PARTY-MIT.txt. */
 (() => {
   'use strict';
   function count(value) {

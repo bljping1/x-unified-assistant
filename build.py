@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 EXT = ROOT / 'extension'
-PACKAGE_ROOTS = {'extension', 'native', 'README.md', 'SOURCES.md', '功能对照.md'}
+PACKAGE_ROOTS = {'extension', 'native', 'README.md'}
 
 def validate():
     manifest = json.loads((EXT / 'manifest.json').read_text())

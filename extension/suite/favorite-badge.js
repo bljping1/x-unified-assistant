@@ -1,5 +1,5 @@
 // 特别关注 lives directly on the .x-follow-status relation badge: click to
-// toggle, red once saved. Replaces the retired Blue Friends inline brand
+// toggle, red once saved. Replaces the retired inline brand
 // button; its message protocol and MAIN-world marker verification are reused
 // so every toggle still passes the background account/target checks.
 (() => {

@@ -256,7 +256,7 @@
       let anchor = search.closest('form,[role="search"]'); if (!anchor || !column.contains(anchor)) continue;
       const legacy = legacyPlacement(column, search, anchor); if (legacy) return legacy;
       // Fixed search takes no space in normal flow. Reserve its height even
-      // when the old Refreshing/XHunt cards are absent.
+      // when other sidebar cards are absent.
       let topGap = 12;
       if (getComputedStyle(anchor).position === 'fixed') {
         const rect = anchor.getBoundingClientRect(), top = Number.parseFloat(getComputedStyle(anchor).top);

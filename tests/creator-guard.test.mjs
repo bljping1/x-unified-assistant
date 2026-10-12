@@ -112,7 +112,7 @@ test('mock Chrome task resets old auto=true, requires confirm page, and runs at 
 });
 
 test('original card editor no longer restores saved automatic publishing preference', async () => {
-  const bundle = await readFile(new URL('../extension/x.b4b04e83.js', import.meta.url), 'utf8');
+  const bundle = await readFile(new URL('../extension/suite/x-cards.js', import.meta.url), 'utf8');
   assert.equal(bundle.includes('"boolean"==typeof e[v]&&G(e[v])'), false);
   assert.ok(bundle.includes('G(!1),'));
   assert.ok(bundle.includes('if(!e.isTrusted)return;'));

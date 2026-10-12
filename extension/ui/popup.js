@@ -12,9 +12,8 @@ window.addEventListener('pagehide',()=>copyPreferences.dispose(),{once:true});
 import {relationshipStatistics,metricRoute} from '../src/core/statistics.js';
 import {mountScanPanel} from './scan-panel.js';
 import {mountCurrentAccount} from './current-account.js';
-import {mountAnnouncements} from './announcements.js';
 import {openDatabase} from '../src/storage/database.js';
-void mountAnnouncements(document.querySelector('#announcements'),{compact:true});
+document.querySelector('#announcements')?.setAttribute('hidden','');
 globalThis.lucide?.createIcons();
 let tasksView=null;
 let recordTicket=0,currentProfile=null,scan=null;
@@ -33,7 +32,7 @@ async function showRecords(profile){
  let db;try{
   db=await openDatabase();const account=await db.get(profile.accountId);
   if(ticket!==recordTicket)return;
-  document.querySelector('#summary').textContent=account?'你的蓝友故事，在这里慢慢积攒。':'这个账号还没有本机记录。';
+  document.querySelector('#summary').textContent=account?'这里显示当前账号的本机关系记录。':'这个账号还没有本机记录。';
   markCopy(document.querySelector('#summary'),document.querySelector('#summary').textContent);
   const counts=relationshipStatistics(account);
   document.querySelectorAll('[data-metric]').forEach(node=>{node.removeAttribute('href');node.classList.remove('metric-link');node.setAttribute('aria-disabled','true')});

@@ -34,7 +34,7 @@ export function relationshipStatistics(account,now=Date.now()){
   returned:todayObserved?countEvents('mutual_returned'):null,gems:null};
 }
 
-export const METRIC_LABELS={mutual:'当前蓝朋友',waiting:'当前等待回蓝',lost:'遭遇渣蓝',newMutual:'今日新牵蓝',returned:'今日浪子回蓝'};
+export const METRIC_LABELS={mutual:'当前互关账号',waiting:'对方未回关我',lost:'曾互关、现对方未关注',newMutual:'今日新增互关',returned:'今日恢复互关'};
 /** Drill-down uses the exact same coverage and predicates as the displayed count. */
 export function statisticPersonIds(account,key,now=Date.now()){
  if(!Object.hasOwn(METRIC_LABELS,key))return [];

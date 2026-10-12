@@ -1,9 +1,9 @@
 export const CONTROL_KEY='blue-friends:control:v1';
-// x.bktao.com 下发的是原「蓝朋友」扩展的版本策略，只能拿原模块的基线版本比较；
-// 统一助手自身的 manifest 版本（0.8.x）与之不在同一版本线上。合并上游新版后同步更新此值。
-export const UPSTREAM_VERSION='0.2.35';
+// 本地版本基线：只用于本地功能开关计算，不与任何远端比较。
+export const LOCAL_VERSION='1.0.0';
+export const UPSTREAM_VERSION=LOCAL_VERSION;
 export const FEATURE_KEYS=['discovery','scan','cleanup','recheck'];
-export const FEATURE_LABELS={discovery:'发现蓝朋友',scan:'关系检测',cleanup:'取关与回关',recheck:'结果补查'};
+export const FEATURE_LABELS={discovery:'发现账号',scan:'关系检测',cleanup:'取关与回关',recheck:'结果补查'};
 export const DEFAULT_POLICY=Object.freeze({revision:0,latestVersion:'0.0.0',minimumVersion:'0.0.0',reason:'',download:null,features:{discovery:'hidden',scan:'open',cleanup:'open',recheck:'open'}});
 export function compareVersion(a,b){const parse=v=>{if(typeof v!=='string'||!/^\d{1,5}(\.\d{1,5}){2,3}$/.test(v))throw Error('INVALID_VERSION');const n=v.split('.').map(Number);if(n.some(x=>x>65535))throw Error('INVALID_VERSION');return [...n,...Array(4-n.length).fill(0)]};const x=parse(a),y=parse(b);for(let i=0;i<4;i++)if(x[i]!==y[i])return Math.sign(x[i]-y[i]);return 0}
 export function validatePolicy(p){

@@ -3,14 +3,14 @@ import {CONTROL_KEY} from '../src/control/policy.js';
 import {AnnouncementClient} from '../src/announcements/client.js';
 import {openAnnouncementStore} from '../src/announcements/storage.js';
 // Production deployment verified 2026-09-15; public read-only feed, no credentials.
-export const ANNOUNCEMENT_ENDPOINT='https://x.bktao.com/api/announcements';
+export const ANNOUNCEMENT_ENDPOINT=null; // 不连接任何公告服务
 export async function mountAnnouncements(root,{endpoint=ANNOUNCEMENT_ENDPOINT,version=UPSTREAM_VERSION,store:providedStore,fetcher,clock,timeoutMs,compact=false,autoImportant=true}={}){
  let store,client,state,disposed=false,expanded=false,refreshing=false,error='',timer,autoTimer,autoPending=autoImportant,openDialog=null,sharedForce=false,sharedReadOnly=false,changed=null;
  root.innerHTML='<section class="bulletin"><small>公告正在读取…</small></section>';
  const el=(tag,text,cls)=>{const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node};
  function render(){
   if(disposed)return;if(openDialog?.dataset.id&&!state.items.some(a=>a.id===openDialog.dataset.id&&String(a.publication)===openDialog.dataset.publication))openDialog.close();root.replaceChildren();const panel=el('section','','bulletin'),head=el('div','','bulletin-head');const unread=state.items.filter(a=>!a.read).length;
-  if(compact){panel.className='notice bulletin';const summary=el('span','蓝朋友公告 · '+(state.items.find(a=>!a.read)?.title??state.items[0]?.title??(state.status==='offline'?'公告服务暂时离线':'暂无有效公告')));const open=el('button','看看公告');open.onclick=()=>openNotices();panel.append(summary,open);root.append(panel);return}
+  if(compact){panel.className='notice bulletin';const summary=el('span','公告 · '+(state.items.find(a=>!a.read)?.title??state.items[0]?.title??(state.status==='offline'?'公告服务暂时离线':'暂无有效公告')));const open=el('button','看看公告');open.onclick=()=>openNotices();panel.append(summary,open);root.append(panel);return}
   const toggle=el('button',`公告${unread?' · '+unread+' 条未读':''}`,'bulletin-toggle');toggle.setAttribute('aria-expanded',String(expanded));toggle.onclick=()=>{expanded=!expanded;render()};head.append(toggle);
   const refresh=el('button',refreshing?'检查中…':'检查更新','bulletin-refresh');refresh.disabled=refreshing||state.status==='unconfigured';refresh.onclick=()=>sync(true);head.append(refresh);panel.append(head);
   const labels={online:'公告已更新',cached:'本机缓存',offline:'公告服务暂时离线',unconfigured:'开发版 · 公告服务尚未配置'};panel.append(el('small',labels[state.status]+(state.updatedAt?' · 上次更新 '+new Date(state.updatedAt).toLocaleString():''),'muted'));
@@ -27,7 +27,7 @@ export async function mountAnnouncements(root,{endpoint=ANNOUNCEMENT_ENDPOINT,ve
   if(disposed)return;
   if(client&&state){try{state=await client.current(state.status)}catch{error='公告存储暂时不可用。'}}
   if(disposed)return;
-  const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','蓝朋友公告');dialog.append(el('div','BLUE FRIENDS / NOTICE','eyebrow'),el('h2','蓝朋友公告'));
+  const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','公告');dialog.append(el('div','NOTICE','eyebrow'),el('h2','公告'));
   const items=state?.items??[];
   dialog.append(el('p',state?.status==='offline'?(items.length?'当前离线，以下仅显示仍有效的本机缓存。':'当前离线，暂无仍有效的本机公告。'):items.length?'给每一份真诚，留一个位置。':'暂无有效公告。','muted'));
   if(error)dialog.append(el('p',error,'error'));
@@ -36,7 +36,7 @@ export async function mountAnnouncements(root,{endpoint=ANNOUNCEMENT_ENDPOINT,ve
  }
  async function detail(item){
   const current=await client.current(state.status);if(disposed)return;state=current;if(!current.items.some(a=>a.id===item.id&&a.publication===item.publication)){render();return}
-  openDialog?.close();const dialog=document.createElement('dialog');openDialog=dialog;dialog.dataset.id=item.id;dialog.dataset.publication=String(item.publication);dialog.className='bulletin-dialog';dialog.setAttribute('aria-label','公告详情');dialog.append(el('div','BLUE FRIENDS / NOTICE','eyebrow'),el('h2',item.title),el('p',item.body,'bulletin-body'));
+  openDialog?.close();const dialog=document.createElement('dialog');openDialog=dialog;dialog.dataset.id=item.id;dialog.dataset.publication=String(item.publication);dialog.className='bulletin-dialog';dialog.setAttribute('aria-label','公告详情');dialog.append(el('div','NOTICE','eyebrow'),el('h2',item.title),el('p',item.body,'bulletin-body'));
   if(item.link){const a=el('a','打开相关链接 · '+new URL(item.link).hostname);a.href=item.link;a.target='_blank';a.rel='noopener noreferrer';dialog.append(a)}
   const close=el('button','关闭','btn');close.onclick=()=>dialog.close();dialog.append(close);dialog.onclose=()=>{dialog.remove();if(openDialog===dialog)openDialog=null};document.body.append(dialog);dialog.showModal();
   try{state=await client.markRead(item);if(!disposed){error='';render();}}

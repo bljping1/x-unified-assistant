@@ -33,7 +33,7 @@ export function journalRows(account,{favorite=false,incoming=false,query='',...p
 export function journalLabel(account,person){
  if(person.accountStatus)return person.accountStatus==='restricted'?'暂时受限 · 关系待核实':person.accountStatus==='profile-not-found'?'X 提示：此账号不存在':person.accountStatus==='account-suspended'?'X 提示：账号已停用':'关系暂时无法读取';
  if(isConfirmedUnfollowed(person))return '已取关';
- if(person.relation==='mutual')return person.returnedAt?'浪子回蓝':'蓝朋友';
+ if(person.relation==='mutual')return person.returnedAt?'恢复互关':'互关';
  if(person.relation==='unknown')return '待核实';
  if(person.relation==='outgoing')return person.everMutual?'对方已取消关注我':'对方未回关我';
  return person.relation==='none'?'已无关注关系':'我未回关对方';

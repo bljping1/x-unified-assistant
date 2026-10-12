@@ -130,9 +130,9 @@ export function setFavorite(current, personId, enabled) {
 export function labelFor(account, personId) {
   const p = account.people[personId];
   if (!p || !account.latestComplete || p.relation === 'unknown') return '先别冤枉 ta';
-  if (p.relation === 'mutual') return p.returnedAt ? '浪子回蓝' : '蓝朋友';
+  if (p.relation === 'mutual') return p.returnedAt ? '恢复互关' : '互关';
   // Negative nickname requires stronger order evidence than local snapshots provide.
-  if (p.relation === 'outgoing') return p.everMutual ? '曾互关，现已取关我' : '等一个回蓝';
+  if (p.relation === 'outgoing') return p.everMutual ? '曾互关，现已取关我' : '对方未回关我';
   return p.relation === 'none' ? '已无关注关系' : '对方关注我';
 }
 

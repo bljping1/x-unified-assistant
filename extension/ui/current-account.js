@@ -15,7 +15,7 @@ export function mountCurrentAccount(root,{api=globalThis.chrome,onProfile=()=>{}
   name.textContent=profile.name||profile.handle;detail.textContent=text;detail.removeAttribute('title');paintVerification(badge,profile,{stale});paintAvatar(avatar,profile);root.dataset.identityState=stale?'cached':'identified';onDisplayProfile(profile,{stale});
  }
  function clear(text){
-  name.textContent='蓝朋友';detail.textContent=text;detail.removeAttribute('title');badge.hidden=true;root.dataset.identityState='unavailable';
+  name.textContent='X 统一助手';detail.textContent=text;detail.removeAttribute('title');badge.hidden=true;root.dataset.identityState='unavailable';
   clearAvatar(avatar);const icon=document.createElement('i');icon.setAttribute('data-lucide','user-round');avatar.append(icon);globalThis.lucide?.createIcons();onProfile(null);onDisplayProfile(null,{stale:false});
  }
  async function refresh({manual=false}={}){

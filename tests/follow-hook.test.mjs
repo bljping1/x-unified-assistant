@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const source = fs.readFileSync(new URL('../extension/vendor/follow-status/page-hook.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../extension/src/relation-tags/page-hook.js', import.meta.url), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const endpoint = '/i/api/graphql/example/HomeTimeline';
 function harness(initial = '/alice') {

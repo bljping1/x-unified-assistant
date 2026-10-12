@@ -1,4 +1,4 @@
-const DEFAULT_CAPTION='今天的真诚，有人接住了。来交个蓝朋友。';
+const DEFAULT_CAPTION='今天的真诚，有人接住了。欢迎互关交流。';
 export function defaultSharePreferences(){return {name:'',handle:'',caption:DEFAULT_CAPTION}}
 function key(accountId){if(!/^\d{1,25}$/.test(accountId))throw new Error('INVALID_ACCOUNT');return `blue-friends:share:v1:${accountId}`}
 export function validateSharePreferences(value){

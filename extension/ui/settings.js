@@ -2,7 +2,7 @@ import {createFeedback} from './feedback.js';
 import {mountCopyPreferences} from './copy-preferences.js';
 export function mountSettings(root,{api=globalThis.chrome,storage=globalThis.localStorage}={}){
  const key='blue-friends:inline-settings:v1';let disposed=false;
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p class="sub">按你的习惯调整，修改自动保存到本机。</p></div></div><section class="panel settings-panel"><div class="panel-head"><h2>X 页面显示</h2></div><label class="settings-toggle"><span><strong>显示“未浇蓝朋友”</strong><small class="help">为双方均未关注的蓝 V 显示薄荷青标签。关闭后，蓝朋友图标、特别关注和渣蓝标记仍然保留。</small></span><input type="checkbox" role="switch" data-unconnected disabled></label></section><section class="panel settings-panel"><details class="copy-settings" data-copy-settings open></details></section>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p class="sub">按你的习惯调整，修改自动保存到本机。</p></div></div><section class="panel settings-panel"><div class="panel-head"><h2>X 页面显示</h2></div><label class="settings-toggle"><span><strong>显示“未互关的蓝 V”</strong><small class="help">为双方均未关注的蓝 V 显示薄荷青标签。关闭后，关系标签、特别关注和曾互关标记仍然保留。</small></span><input type="checkbox" role="switch" data-unconnected disabled></label></section><section class="panel settings-panel"><details class="copy-settings" data-copy-settings open></details></section>';
  const input=root.querySelector('[data-unconnected]'),feedback=createFeedback(root);
  const notify=(text,error=false,pending=false)=>feedback.show(text,error,{anchor:input,pending});
  const copy=mountCopyPreferences(root,{api,storage});let state={showUnconnected:true},busy=false;

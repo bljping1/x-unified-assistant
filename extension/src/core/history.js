@@ -1,6 +1,6 @@
 import {observedListRelation} from '../collection/observation.js';
 /** Read-only history projections. Observation timestamps are never action timestamps. */
-export const HISTORY_TYPES={following_observed:'发现新的关注记录',mutual_observed:'牵蓝成功',mutual_lost:'检测到互关关系变化',mutual_returned:'浪子回蓝',renamed:'用户名变更',baseline:'建立首次完整记录',complete:'完成一次完整检测',partial:'检测列表不完整'};
+export const HISTORY_TYPES={following_observed:'发现新的关注记录',mutual_observed:'检测到互关',mutual_lost:'检测到互关关系变化',mutual_returned:'恢复互关',renamed:'用户名变更',baseline:'建立首次完整记录',complete:'完成一次完整检测',partial:'检测列表不完整'};
 export function historyPage(account,{query='',kind='all',page=0,pageSize=30}={}){
  if(!['all','relations','observations','renamed','removed','changes'].includes(kind)||!Number.isInteger(page)||page<0||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)throw Error('INVALID_HISTORY_FILTER');
  if(typeof query!=='string'||query.length>200)throw Error('INVALID_QUERY');

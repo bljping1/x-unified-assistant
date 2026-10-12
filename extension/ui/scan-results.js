@@ -8,7 +8,7 @@ export async function mountScanResults(root,{db,accountId,taskId,isCurrent=()=>t
  const coverage=projectCoverage(model,scope);
  const account=db.get?await db.get(accountId):null;
  if(!isCurrent())return;
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">YOUR RELATIONSHIP JOURNAL</div><h1>本次检测结果</h1><p class="sub" data-coverage></p></div><a class="btn" href="#relations"><span data-copy="返回关系手账">返回关系手账</span></a></div><p class="help">仅管理本次已检测的账号，使用最新本机关系；操作前会再次核验。时间为检测记录时间，不是真实关注时间。</p><div data-uncovered></div><div data-management></div>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">YOUR RELATIONSHIP JOURNAL</div><h1>本次检测结果</h1><p class="sub" data-coverage></p></div><a class="btn" href="#relations"><span data-copy="返回关系管理">返回关系管理</span></a></div><p class="help">仅管理本次已检测的账号，使用最新本机关系；操作前会再次核验。时间为检测记录时间，不是真实关注时间。</p><div data-uncovered></div><div data-management></div>';
  root.querySelector('[data-coverage]').textContent=`${model.fullRequested?(model.listEndObserved?(model.listKind==='followers'?'粉丝列表已读完 · ':'关注列表已读完 · '):'全量检测尚未完成 · '):''}本次已保存 ${model.people.length} 人 · ${model.latestAt?new Date(model.latestAt).toLocaleString('zh-CN'):'暂无已保存结果'}`;
  if(coverage){
   root.querySelector('[data-coverage]').textContent=`目标 ${coverage.total} 人 · 已覆盖 ${coverage.covered} 人 · 未覆盖 ${coverage.missingIds.length} 人`;

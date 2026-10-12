@@ -106,7 +106,7 @@
   function placeBadge(root, badge) {
     const brand = root.querySelector("[data-bf-inline]");
     if (brand) {
-      // Blue Friends itself keeps the icon last inside the nickname. Placing
+      // The retired inline badge kept the icon last inside the nickname. Placing
       // before it avoids two observers repeatedly moving each other's nodes.
       // For verified authors the icon instead must stay immediately after the
       // verification anchor. Put our label before that pair, not between it.

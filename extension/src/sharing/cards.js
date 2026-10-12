@@ -40,11 +40,11 @@ export function dailyCardFromAccount(account,{name,handle,headline1,headline2,si
  generatedAt:now,observedAt:account.lastObservationAt,periodStart:stats.from,periodEnd:stats.to,
  dailyScope:stats.dailyScope,value:stats.newMutual,returned:stats.returned,gems:stats.gems});
 }
-const themes={daily:{bg:'#245de3',fg:'#ffffff',accent:'#dbfba6',lines:['今天的真诚，','有人接住了。'],eyebrow:'TODAY’S BLUE'},gem:{bg:'#143e36',fg:'#ffffff',accent:'#ccedcf',lines:['我的蓝朋友，','给我撑场。'],eyebrow:'GOOD COMPANY'},rank:{bg:'#f7e9cc',fg:'#433827',accent:'#805020',lines:['账号还小，','朋友刚刚好。'],eyebrow:'SMALL ACCOUNT'}};
+const themes={daily:{bg:'#245de3',fg:'#ffffff',accent:'#dbfba6',lines:['今天的真诚，','有人接住了。'],eyebrow:'TODAY'},gem:{bg:'#143e36',fg:'#ffffff',accent:'#ccedcf',lines:['我的互关好友，','给我撑场。'],eyebrow:'GOOD COMPANY'},rank:{bg:'#f7e9cc',fg:'#433827',accent:'#805020',lines:['账号还小，','朋友刚刚好。'],eyebrow:'SMALL ACCOUNT'}};
 /** Presentation never turns missing observations into a numeric achievement. */
 export function cardPresentation(input,{preview=false}={}){
  const m=validateCard(input),unknown=m.value===null;
- let title=unknown?['今天，也想认识','认真交流的你。']:m.value===0?['故事刚刚开始，','来交个蓝朋友。']:themes[m.type].lines;
+ let title=unknown?['今天，也想认识','认真交流的你。']:m.value===0?['故事刚刚开始，','欢迎互关交流。']:themes[m.type].lines;
  if(m.type==='rank'){
   if(m.rankStatus==='unranked')title=['还没上榜，','先交个朋友。'];
   else if(m.size!=='small'&&!unknown)title=['今天的认可，','值得被看见。'];
@@ -52,13 +52,13 @@ export function cardPresentation(input,{preview=false}={}){
  const stats=[];
  if(m.type==='daily'){
   if(m.gems!==null)stats.push(`新宝石 ${m.gems}`);
-  if(m.returned!==null)stats.push(`浪子回蓝 ${m.returned}`);
+  if(m.returned!==null)stats.push(`恢复互关 ${m.returned}`);
  }
  return {
   title:[m.headline1?.trim()||title[0],m.headline2?.trim()||title[1]],
   invitation:unknown,
   numeral:unknown?(m.type==='rank'&&m.rankStatus==='unranked'?'先交朋友':'一起聊聊'):displayCount(m.value),
-  unit:unknown?'从一次真诚互动开始':m.type==='daily'?'位 · 今日检测到新互关':m.type==='gem'?'位 · 当前有效蓝宝石评分者':`${{all:'全部账号',small:'千粉以内',large:'千粉以上'}[m.size]} · ${m.period==='today'?'今日榜':'近 7 天榜'} · 第 ${m.value} 名`,
+  unit:unknown?'从一次真诚互动开始':m.type==='daily'?'位 · 今日检测到新互关':m.type==='gem'?'位 · 当前有效正向评分者':`${{all:'全部账号',small:'千粉以内',large:'千粉以上'}[m.size]} · ${m.period==='today'?'今日榜':'近 7 天榜'} · 第 ${m.value} 名`,
   detail:preview?'版式预览 · 完成检测后可制作':unknown?'今日暂无完整统计':stats.length?stats.join('    '):'每一份真诚，都值得被看见。',
   observed:preview?'完成首次检测后显示':chinaTime(m.observedAt,true),
   generated:preview?'保存或分享时制作':chinaTime(m.generatedAt,true)
@@ -79,7 +79,7 @@ export async function renderCard(input,{canvas=document.createElement('canvas'),
   if(ctx.measureText(line).width>max){while(chars.length&&ctx.measureText(chars.join('')+'…').width>max)chars.pop();line=chars.join('')+'…'}
   ctx.fillText(line,x,y);boxes.push({text:line,x,y,size,width:ctx.measureText(line).width});return line;
  }
- text('蓝朋友 /',76,108,46,theme.fg,650);
+ text('X 统一助手 /',76,108,46,theme.fg,650);
  text(theme.eyebrow,650,104,30,theme.fg,450,354);
  const presentation=cardPresentation(m,{preview}),title=presentation.title;
  const titleSize=value=>{let size=90;ctx.font=`600 ${size}px ${font}`;while(size>48&&ctx.measureText(value).width>920){size--;ctx.font=`600 ${size}px ${font}`}return size};
@@ -100,7 +100,7 @@ export async function renderCard(input,{canvas=document.createElement('canvas'),
  const muted=m.type==='rank'?'#746448':'#c4d5fa';
  text('最近检测',76,1190,30,muted,400,175);text(presentation.observed,280,1190,34,theme.fg,500,724);
  text('图片生成',76,1240,30,muted,400,175);text(presentation.generated,280,1240,34,theme.fg,500,724);
- const footer=preview?'完成检测后，用你的真实记录制作':m.source==='fixture'?'设计样例 · 账号和数字均为虚构':m.source==='local'?(m.dailyScope==='partial'?'仅已检测范围 · 不代表官方认证':'本机观察记录 · 不代表官方认证'):'蓝朋友 · 社区统计';
+ const footer=preview?'完成检测后，用你的真实记录制作':m.source==='fixture'?'设计样例 · 账号和数字均为虚构':m.source==='local'?(m.dailyScope==='partial'?'仅已检测范围 · 不代表官方认证':'本机观察记录 · 不代表官方认证'):'X 统一助手 · 社区统计';
  text((preview?'':'北京时间 · ')+footer,76,1296,28);
  return {blob:encode?await encodeCard(canvas):null,canvas,model:m,width:1080,height:1350,textBoxes:boxes};
 }
