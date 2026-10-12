@@ -1,0 +1,42 @@
+.x-follow-status {
+  box-sizing: border-box;
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(210px, 56vw);
+  margin-inline: 4px 2px;
+  padding: 1px 5px;
+  border: 1px solid #a9b8c3;
+  border-radius: 5px;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 12px/18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #435363;
+  background: #fff;
+  opacity: 1;
+}
+.x-follow-status[data-mutual="true"] {
+  color: #fff;
+  background: #006b47;
+  border-color: #006b47;
+  font-weight: 750;
+}
+.x-follow-direction[data-state="no"] { color: #b42318; font-weight: 800; }
+.x-follow-direction[data-state="unknown"] { color: #52616b; font-weight: 500; }
+/* 特别关注 moved onto the relation badge: clickable, red once saved. */
+.x-follow-status { cursor: pointer; }
+.x-follow-status[data-favorite="true"] {
+  color: #fff;
+  background: #b42318;
+  border-color: #b42318;
+  font-weight: 750;
+}
+.x-follow-status[data-busy="true"] { opacity: .55; }
+/* The retired Blue Friends brand button must stay hidden, including mounts
+   left by an already-open tab from before the extension reloaded. */
+span[data-bf-inline] { display: none !important; }
+@media (max-width: 480px) {
+  .x-follow-status { font-size: 12px; padding-inline: 4px; margin-inline: 3px 1px; }
+}

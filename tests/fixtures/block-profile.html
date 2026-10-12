@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>本地模拟资料页</title></head>
+<body data-confirm-clicks="0" data-menu-clicks="0">
+<nav><a data-testid="AppTabBar_Profile_Link" href="/fixture_viewer">测试观察账号</a></nav>
+<main data-testid="primaryColumn">
+  <div data-testid="UserName"><span>@fixture_author</span></div>
+  <button data-testid="userActions" type="button">更多</button>
+</main>
+<script>
+document.querySelector('[data-testid="userActions"]').onclick = () => {
+  const menu = document.createElement('div'); menu.setAttribute('role', 'menu');
+  const item = document.createElement('button'); item.setAttribute('role', 'menuitem'); item.textContent = '屏蔽 @fixture_author';
+  item.onclick = () => {
+    document.body.dataset.menuClicks = String(Number(document.body.dataset.menuClicks) + 1); menu.remove();
+    const dialog = document.createElement('div'); dialog.setAttribute('role', 'dialog'); dialog.textContent = '屏蔽 @fixture_author？';
+    const confirm = document.createElement('button'); confirm.dataset.testid = 'confirmationSheetConfirm'; confirm.textContent = '屏蔽';
+    confirm.onclick = () => { document.body.dataset.confirmClicks = String(Number(document.body.dataset.confirmClicks) + 1); };
+    dialog.append(confirm); document.body.append(dialog);
+  };
+  menu.append(item); document.body.append(menu);
+};
+</script></body></html>

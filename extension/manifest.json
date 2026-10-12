@@ -1,0 +1,179 @@
+{
+  "manifest_version": 3,
+  "name": "X 统一助手",
+  "version": "0.9.1",
+  "description": "整合 X 关系管理、双向标签、国内热点、素材收藏、信息流过滤、AI 分析与创作、多平台卡片分发。无 Web3。",
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "32": "assets/icons/icon-32.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "suite/popup.html",
+    "default_title": "X 统一助手",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png"
+    }
+  },
+  "options_page": "suite/index.html",
+  "host_permissions": [
+    "https://newsnow.busiyi.world/*",
+    "https://xbangdan.com/*",
+    "https://x.bktao.com/*",
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://creator.douyin.com/*",
+    "https://creator.xiaohongshu.com/*",
+    "https://web.okjike.com/*",
+    "https://cdn.syndication.twimg.com/*",
+    "https://pbs.twimg.com/*",
+    "https://video.twimg.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.openai.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.deepseek.com https://api.openai.com blob: data: https://x.bktao.com https://cdn.syndication.twimg.com https://pbs.twimg.com https://video.twimg.com https://newsnow.busiyi.world https://xbangdan.com; img-src 'self' data: blob: https:; media-src 'self' blob: data: https://video.twimg.com"
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabs",
+    "tabGroups",
+    "nativeMessaging",
+    "unlimitedStorage"
+  ],
+  "background": {
+    "service_worker": "src/extension/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.bktao.com/admin/*"
+      ],
+      "js": [
+        "src/control/admin-preview.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "vendor/follow-status/relationship-parser.js",
+        "vendor/follow-status/page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "vendor/follow-status/content.js"
+      ],
+      "css": [
+        "vendor/follow-status/content.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://x.com/*"
+      ],
+      "js": [
+        "suite/favorite-badge.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "x.b4b04e83.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*"
+      ],
+      "js": [
+        "suite/reader-core.js",
+        "suite/floating-toolbar.js",
+        "suite/reader-content.js"
+      ],
+      "css": [
+        "suite/reader.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*"
+      ],
+      "js": [
+        "suite/interactions-core.js",
+        "suite/interactions-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://x.com/*"
+      ],
+      "js": [
+        "suite/interactions-core.js",
+        "suite/interactions-content.js"
+      ],
+      "css": [
+        "suite/interactions.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "suite/domestic-hotspots-sidebar.js",
+        "suite/x-hotspots-sidebar.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "suite/post-speed-core.js",
+        "suite/post-speed-content.js"
+      ],
+      "css": [
+        "suite/post-speed.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://x.com/*"
+      ],
+      "js": [
+        "suite/reply-ai.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "minimum_chrome_version": "111"
+}

@@ -1,0 +1,5 @@
+.xsi-box{display:block;box-sizing:border-box;align-self:flex-start;flex:0 0 auto;width:max-content;max-width:100%;min-width:0;margin:3px 0 4px;color:rgb(83,100,113);font:11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+.xsi-box>summary{display:block;box-sizing:border-box;max-width:100%;height:24px;min-height:24px;max-height:28px;padding:3px 7px;border:1px solid rgba(83,100,113,.2);border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;list-style:none;font-size:11px;line-height:16px;background:rgba(83,100,113,.04)}
+.xsi-box>summary::-webkit-details-marker{display:none}.xsi-box>summary:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}.xsi-box[open]>summary{color:#1d9bf0}
+.xsi-box .xsi-detail{box-sizing:border-box;max-width:min(360px,100%);padding:8px;margin:3px 0;border:1px solid rgba(83,100,113,.2);border-radius:8px;font-size:12px;line-height:1.5;white-space:normal}
+.xsi-box .xsi-detail p{margin:0 0 6px}.xsi-box table{border-collapse:collapse;width:100%;font-size:12px}.xsi-box th,.xsi-box td{padding:2px 8px;text-align:left}.xsi-box th{font-weight:500}

@@ -1,0 +1,80 @@
+/* Isolated MV3: production domestic sidebar + production background, mock fetch. */
+const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/canghai/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const root = path.resolve(__dirname, '..'), output = process.env.DOMESTIC_SIDEBAR_OUTPUT || path.resolve(root, '../../work/domestic-sidebar/browser');
+const executablePath = process.env.X_SUITE_BROWSER || '/Users/canghai/Library/Caches/ms-playwright/chromium-1223/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+(async () => {
+  await fs.mkdir(output, { recursive: true });
+  const fixture = await fs.mkdtemp(path.join(output, 'fixture-extension-')), profile = await fs.mkdtemp(path.join(os.tmpdir(), 'domestic-sidebar-profile-'));
+  await fs.copyFile(path.join(root, 'extension/suite/domestic-hotspots-sidebar.js'), path.join(fixture, 'domestic.js'));
+  await fs.copyFile(path.join(root, 'extension/suite/hotspots-background.js'), path.join(fixture, 'background.js'));
+  await fs.writeFile(path.join(fixture, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Domestic sidebar offline regression', version: '1.0.0', permissions: ['storage'], background: { service_worker: 'worker.js', type: 'module' }, content_scripts: [{ matches: ['https://x.com/*'], js: ['domestic.js', 'boot.js'], run_at: 'document_idle' }] }));
+  await fs.writeFile(path.join(fixture, 'boot.js'), `const host=document.createElement('div');host.id='fixture-sidebar';host.style.cssText='width:min(350px,calc(100vw - 24px));margin:20px auto 20px;';document.body.append(host);const shadow=host.attachShadow({mode:'open'});const style=document.createElement('style');style.textContent=':host{--bg:#fff;--ink:#0f1419;--muted:#536471;--line:#eff3f4;--blue:#1d9bf0;--hover:#f7f9f9;--selected:#e8f5fd}.xhs-card{height:120px;padding:16px;border:1px solid var(--line);border-radius:16px;box-sizing:border-box;background:var(--bg);color:var(--ink);font:20px system-ui}';const existing=document.createElement('section');existing.className='xhs-card';existing.textContent='X 中文榜（合成示意）';shadow.append(style,existing);globalThis.__domesticController=XSuiteDomesticHotspots.create({mount:shadow});`);
+  await fs.writeFile(path.join(fixture, 'worker.js'), `import {installHotspots} from './background.js';globalThis.__now=null;globalThis.__calls=[];globalThis.__messages=[];globalThis.__fail=false;globalThis.__wait=null;globalThis.__release=null;const links={weibo:'https://s.weibo.com/weibo?q=',zhihu:'https://www.zhihu.com/question/',baidu:'https://www.baidu.com/s?wd=',douyin:'https://www.douyin.com/hot/'};chrome.runtime.onMessage.addListener(m=>{__messages.push(m);return false});installHotspots(chrome,{now:()=>__now??Date.now(),fetchImpl:async(url,options)=>{const parsed=new URL(url);if(parsed.origin!=='https://newsnow.busiyi.world'||parsed.pathname!=='/api/s'||options.credentials!=='omit')throw Error('unsafe request');const id=parsed.searchParams.get('id');__calls.push(id);if(__wait)await __wait;if(__fail)throw Error('模拟来源离线');const at=__now??Date.now();return{ok:true,text:async()=>JSON.stringify({id,status:'cache',updatedTime:at-1200000,items:[...Array.from({length:30},(_,i)=>({title:i===29?'<img src=x onerror=window.__pwned=1>':'【合成示意】'+id+' 第 '+(i+1)+' 条国内热点，点击查看来源原文',url:links[id]+(1000+i)})),{title:'unsafe',url:'javascript:alert(1)'}]})}}});`);
+  const context = await chromium.launchPersistentContext(profile, { executablePath, headless: true, viewport: { width: 1440, height: 1100 }, args: [`--disable-extensions-except=${fixture}`, `--load-extension=${fixture}`, '--disable-background-networking', '--disable-component-update'] });
+  const results = [], screenshots = [], errors = [];
+  try {
+    await context.route('**/*', route => route.request().url() === 'https://x.com/home' ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font:14px system-ui}</style><p style="text-align:center">隔离合成页面 · 国内热点卡片位于 X 中文榜之后</p></html>' }) : route.abort());
+    let worker = context.serviceWorkers()[0]; if (!worker) worker = await context.waitForEvent('serviceworker');
+    const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message)); await page.goto('https://x.com/home');
+    const host = page.locator('#fixture-sidebar'), card = host.locator('.xds-card'), list = card.locator('.xds-list'), refresh = card.getByRole('button', { name: '刷新国内热点' });
+    const calls = () => worker.evaluate(() => [...__calls]);
+    const expire = id => worker.evaluate(async id => { const key='xSuite.hotspots.newsnow.v1.'+id, value=(await chrome.storage.local.get(key))[key]; value.lastAttemptAt=(__now??Date.now())-61000; await chrome.storage.local.set({[key]:value}); }, id);
+    await card.locator('.xds-item').first().waitFor();
+    assert.deepEqual(await calls(), ['weibo']);
+    assert.equal(await card.locator('.xds-item').count(), 30); assert.equal(await card.locator('img,script').count(), 0); assert.equal(await page.evaluate(() => window.__pwned), undefined);
+    assert.equal(await card.locator('.xds-link').evaluateAll(nodes => nodes.every(node => node.target === '_blank' && node.rel === 'noopener noreferrer' && new URL(node.href).protocol === 'https:')), true);
+    assert.equal(await card.evaluate(node => Math.round(node.getBoundingClientRect().top-node.parentNode.querySelector('.xhs-card').getBoundingClientRect().bottom)), 12);
+    assert.match(await card.locator('.xds-source-time').innerText(), /来源报告更新/); assert.match(await card.locator('.xds-fetched-time').innerText(), /来源缓存/);
+    results.push('PASS current-platform-only initial fetch, safe plain-text titles/links, source-local rank, source-report/cache labels and 12px placement after X card');
+    await refresh.click(); await page.waitForFunction(() => document.querySelector('#fixture-sidebar').shadowRoot.querySelector('.xds-status').textContent.includes('不足 1 分钟'));
+    assert.deepEqual(await calls(), ['weibo']);
+    await list.evaluate(node => { node.scrollTop=200; }); const priorText = await list.innerText(), priorScroll = await list.evaluate(node => node.scrollTop), priorTime = await card.locator('.xds-source-time').innerText();
+    await expire('weibo'); await worker.evaluate(async () => { __fail=true; const key='xSuite.hotspots.newsnow.v1.weibo',value=(await chrome.storage.local.get(key))[key]; value.items=[];value.fetchedAt=null;value.providerReportedUpdatedAt=null;await chrome.storage.local.set({[key]:value}); }); await refresh.click(); await card.locator('.xds-status[data-error=true]').waitFor();
+    assert.equal(await list.innerText(), priorText); assert.equal(await list.evaluate(node => node.scrollTop), priorScroll); assert.equal(await card.locator('.xds-source-time').innerText(), priorTime);
+    await worker.evaluate(() => { __fail=false; });
+    results.push('PASS shared one-minute refresh throttle; failed refresh with empty backend items retains existing UI rows, source time and internal reading position');
+    for (const [label,id] of [['知乎','zhihu'],['百度','baidu'],['抖音','douyin']]) { await card.getByRole('button',{name:label,exact:true}).focus(); await page.keyboard.press('Enter'); await page.waitForFunction(id => document.querySelector('#fixture-sidebar').shadowRoot.querySelector('.xds-link')?.textContent.includes(id),id); assert.equal((await calls()).at(-1),id); }
+    assert.equal((await calls()).length, 5);
+    await card.getByRole('button',{name:'微博',exact:true}).click(); assert.equal((await calls()).length,5);
+    await card.getByRole('button',{name:'抖音',exact:true}).click(); assert.equal(await card.getByRole('button',{name:'抖音',exact:true}).getAttribute('aria-pressed'),'true');
+    results.push('PASS four platforms switch by trusted keyboard/click; only selected cold source fetched, cached sources reused and no all-source requests');
+    await card.getByRole('button',{name:'微博',exact:true}).click(); await expire('weibo');
+    await worker.evaluate(()=>{__wait=new Promise(resolve=>{__release=resolve})}); await refresh.click();
+    await card.getByRole('button',{name:'知乎',exact:true}).click();
+    assert.match(await card.locator('.xds-link').first().innerText(),/zhihu/);
+    await worker.evaluate(()=>{__release();__wait=null});
+    await page.waitForFunction(()=>document.querySelector('#fixture-sidebar').shadowRoot.querySelector('.xds-refresh').getAttribute('aria-disabled')==='false');
+    assert.equal(await card.getAttribute('data-source'),'zhihu');
+    assert.ok((await list.innerText()).includes('zhihu') && !(await list.innerText()).includes('weibo'));
+    await card.getByRole('button',{name:'抖音',exact:true}).click();
+    results.push('PASS switching platform while another refresh is pending keeps the selected source and never paints the previous source response into it');
+    async function shot(name) { const file=path.join(output,name); await page.screenshot({path:file}); screenshots.push(file); }
+    await shot('国内热点-1440-明亮.png');
+    await host.evaluate(node => { for (const [key,value] of Object.entries({'--bg':'#15202b','--ink':'#e7e9ea','--muted':'#9aa7b5','--line':'#38444d','--hover':'#1e2732','--selected':'#173950'})) node.style.setProperty(key,value); document.body.style.background='#15202b';document.body.style.color='#e7e9ea'; });
+    await shot('国内热点-1440-昏暗.png'); await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>innerWidth),false); assert.ok((await list.boundingBox()).height<=261); await shot('国内热点-390.png'); await page.setViewportSize({width:1440,height:1100});
+    results.push('PASS inherited light/dim theme, constrained 260px list and narrow 390px layout without horizontal overflow');
+    const cdp=await context.newCDPSession(page),worlds=[]; cdp.on('Runtime.executionContextCreated',e=>worlds.push(e.context)); await cdp.send('Runtime.enable'); let world;
+    for(const candidate of worlds){const result=await cdp.send('Runtime.evaluate',{contextId:candidate.id,expression:'Boolean(globalThis.__domesticController)'});if(result.result.value){world=candidate;break;}} assert.ok(world);
+    const evaluate=expression=>cdp.send('Runtime.evaluate',{contextId:world.id,expression}); await cdp.send('Emulation.setVirtualTimePolicy',{policy:'pause'});
+    async function advance(ms){const future=await page.evaluate(ms=>Date.now()+ms,ms);await worker.evaluate(now=>{__now=now},future);await evaluate(`Date.now=()=>${future}`);const done=new Promise(resolve=>cdp.once('Emulation.virtualTimeBudgetExpired',resolve));await cdp.send('Emulation.setVirtualTimePolicy',{policy:'advance',budget:ms,maxVirtualTimeTaskStarvationCount:10000});await done;await new Promise(resolve=>setTimeout(resolve,150));}
+    let count=(await calls()).length; await advance(181000); assert.equal((await calls()).length,count+1); assert.equal((await calls()).at(-1),'douyin');
+    await host.locator('.xhs-card').evaluate(node=>{node.style.height='1600px'}); await advance(300); count=(await calls()).length; await advance(181000); assert.equal((await calls()).length,count);
+    await host.locator('.xhs-card').evaluate(node=>{node.style.height='120px'}); await evaluate('__domesticController.reconcile()'); await advance(300); assert.equal((await calls()).length,count+1);
+    results.push('PASS native three-minute timer refreshes only active platform; own-section offscreen pauses independently of X card and visible return checks overdue source');
+    await card.getByRole('button',{name:'收起',exact:true}).click(); count=(await calls()).length; await advance(181000); assert.equal((await calls()).length,count);
+    await card.getByRole('button',{name:'展开',exact:true}).click(); await advance(300); assert.equal((await calls()).length,count+1);
+    await evaluate("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'});document.dispatchEvent(new Event('visibilitychange'));"); count=(await calls()).length;await advance(181000);assert.equal((await calls()).length,count);
+    await evaluate("delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));");await advance(300);assert.equal((await calls()).length,count+1);
+    await evaluate('__domesticController.suspend()'); count=(await calls()).length;await advance(181000);assert.equal((await calls()).length,count);
+    await evaluate('__domesticController.reconcile()');await advance(300);assert.equal((await calls()).length,count+1);
+    results.push('PASS independent collapse/resume, simulated document-hidden boundary and BFCache suspend/reconcile stop and restore current-source polling');
+    const beforeSynthetic=await worker.evaluate(()=>__messages.length);await page.evaluate(()=>{const shadow=document.querySelector('#fixture-sidebar').shadowRoot;shadow.querySelector('.xds-refresh').click();window.postMessage({type:'X_SUITE_HOTSPOTS_REFRESH',source:'all',force:true},'*')});await advance(300);assert.equal(await worker.evaluate(()=>__messages.length),beforeSynthetic);
+    await expire('douyin'); await worker.evaluate(()=>{__wait=new Promise(resolve=>{__release=resolve})}); await refresh.click(); await advance(100); count=(await calls()).length;
+    await evaluate('__domesticController.dispose()'); assert.equal(await card.count(),0);await worker.evaluate(()=>{__release();__wait=null});await advance(181000);assert.equal(await card.count(),0);assert.equal((await calls()).length,count);
+    assert.equal(await host.locator('.xhs-card').count(),1);assert.equal(await worker.evaluate(()=>__messages.filter(m=>m.type==='X_SUITE_HOTSPOTS_REFRESH').every(m=>['weibo','zhihu','baidu','douyin'].includes(m.source)&&m.force===true)),true);
+    results.push('PASS untrusted page events do not request data; dispose removes only domestic UI/listeners/timer and ignores late response');
+    assert.deepEqual(errors,[]); const report={status:'PASS',passedGroups:results.length,realAccount:false,network:'All pages synthetic; production backend with injected local NewsNow fetch mock.',results,screenshots,errors};await fs.writeFile(path.join(output,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
+  } finally { await context.close();await fs.rm(profile,{recursive:true,force:true});await fs.rm(fixture,{recursive:true,force:true}); }
+})().catch(error=>{console.error(error);process.exitCode=1});

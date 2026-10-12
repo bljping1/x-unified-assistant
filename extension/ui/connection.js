@@ -1,0 +1,1 @@
+export async function openConnectionPage(api){const result=await api.runtime.sendMessage({type:'blue-friends:connection-open'});if(result?.status!=='ok')throw Error(result?.reason||'CONNECTION_PAGE_UNAVAILABLE');return result;}
