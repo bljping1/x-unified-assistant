@@ -91,6 +91,55 @@ test('background accepts x.com observations and serves the suite only', async ()
   assert.equal(r.ok, true); assert.equal(r.growth.totals.views, 77); assert.equal(r.growth.followers.current, 42); assert.equal(r.circle.rows[0].handle, 'me');
 });
 
+const said = (id, u, t, text, opts = {}) => { const tw = tweet(id, u, t, opts); tw.legacy.full_text = text; return tw; };
+
+test('only my own posts keep their text; replies lose the auto @ and trailing media link', () => {
+  const me = user('9', 'me', 100), bob = user('2', 'bob', 5000), s = G.emptyState();
+  G.apply(s, 'me', G.extract(page(
+    said('1', me, NOW - DAY, '兄弟们，评论区是被低估的涨粉入口 &amp; 我试过 https://t.co/AbC123', { views: 900 }),
+    said('2', me, NOW - DAY, '@bob @carol_x 这个我同意😂', { reply: true, likes: 4 }),
+    said('3', bob, NOW - DAY, '别人的帖子正文不该被存下', { views: 5000 }))), NOW);
+  const posts = s.accounts.me.posts;
+  assert.equal(posts['1'].x, '兄弟们，评论区是被低估的涨粉入口 & 我试过');
+  assert.equal(posts['2'].x, '这个我同意😂');
+  assert.equal(posts['3'].x, undefined); assert.equal(posts['3'].v, 5000);
+  // 以后只更新数字的批次不会把正文冲掉
+  const update = G.extract(page(tweet('1', me, NOW - DAY, { views: 1200 }))); delete update.posts[0].text;
+  G.apply(s, 'me', update, NOW); assert.equal(posts['1'].x, '兄弟们，评论区是被低估的涨粉入口 & 我试过'); assert.equal(posts['1'].v, 1200);
+  assert.throws(() => G.validate({ posts: [{ id: '5', authorId: '9', t: NOW, reply: false, text: 'x'.repeat(501) }], users: [] }));
+});
+
+test('style candidates pick my best originals by views and replies by likes + 2×comments', () => {
+  const me = user('9', 'me', 100), s = G.emptyState();
+  const items = [
+    said('1', me, NOW - 2 * DAY, '平平无奇的一条帖子内容', { views: 100 }),
+    said('2', me, NOW - 3 * DAY, '这条爆了，兄弟们冲😂😂', { views: 1000 }),
+    said('3', me, NOW - 4 * DAY, '中等表现的一条帖子', { views: 300 }),
+    said('4', me, NOW - 5 * DAY, '这条爆了，兄弟们冲😂😂', { views: 50 }),   // 重复正文只留表现好的那条
+    said('5', me, NOW - 6 * DAY, 'https://t.co/onlylink', { views: 99999 }), // 没有正文的不选
+    said('6', me, NOW - 80 * DAY, '太久以前的帖子不算', { views: 99999 }),
+    said('7', me, NOW - DAY, '@bob 回复里说得最好的一句话', { reply: true, likes: 3, replies: 2 }),
+    said('8', me, NOW - DAY, '@bob 一条没人理的回复内容', { reply: true, likes: 0, replies: 0 }),
+  ];
+  G.apply(s, 'me', G.extract(page(...items)), NOW);
+  const c = G.styleCandidates(s, { viewer: 'me', days: 60 }, NOW);
+  assert.deepEqual(c.originals.map(x => x.id), ['2', '3', '1']);
+  assert.equal(c.originals[0].ratio, 3.3); assert.equal(c.originals[0].url, 'https://x.com/me/status/2');
+  assert.deepEqual(c.replies.map(x => [x.id, x.text]), [['7', '回复里说得最好的一句话']]);
+  assert.equal(c.mine, 7); assert.equal(c.handle, 'me');
+  assert.throws(() => G.styleCandidates(s, { viewer: 'me', days: 7 }, NOW));
+  assert.deepEqual(G.styleCandidates(G.emptyState(), { viewer: 'me' }, NOW).originals, []);
+});
+
+test('style candidates are served to the suite page only', async () => {
+  const api = fakeApi(); installGrowth(api, { now: () => NOW });
+  const x = { id: 'ext', frameId: 0, url: 'https://x.com/home', tab: { id: 1, url: 'https://x.com/home' } };
+  await call(api, { type: 'X_SUITE_GROWTH_OBSERVE', viewer: 'me', batch: G.extract(page(said('10', user('9', 'me', 42), NOW - 3600000, '我自己写的一条测试帖子', { views: 77 }))) }, x);
+  assert.equal((await call(api, { type: 'X_SUITE_GROWTH_STYLE' }, x)).ok, false);
+  const r = await call(api, { type: 'X_SUITE_GROWTH_STYLE', days: 60 }, { id: 'ext', url: 'chrome-extension://ext/suite/index.html#ai' });
+  assert.equal(r.ok, true); assert.equal(r.style.originals[0].text, '我自己写的一条测试帖子');
+});
+
 test('number formatting', () => {
   assert.equal(compact(12345), '1.2万'); assert.equal(compact(250000), '25万'); assert.equal(compact(-30), '-30'); assert.equal(compact(null), '—');
   assert.equal(change(150, 100), 50); assert.equal(change(5, 0), null);

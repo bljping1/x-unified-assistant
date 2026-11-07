@@ -1,7 +1,7 @@
 /* 成长看板与圈内榜：只用 X 页面本来就加载的数据，在本机统计。不是全站数据。 */
 (() => {
   'use strict';
-  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 2000, snapshots: 45, bytes: 900000 });
+  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 2000, snapshots: 45, bytes: 900000, text: 500 });
   const DAY = 86400000;
   const id = x => typeof x === 'string' && /^\d{1,25}$/.test(x) ? x : null;
   const handle = x => typeof x === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(x) ? x.toLowerCase() : null;
@@ -9,6 +9,14 @@
   const num = x => { const n = typeof x === 'string' && /^\d{1,15}$/.test(x) ? Number(x) : x; return Number.isSafeInteger(n) && n >= 0 ? n : null; };
   const label = x => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f​-‏‪-‮]/g, '').trim().slice(0, 50) : '';
   const time = x => Number.isSafeInteger(x) && x > 1104537600000 && x < 4102444800000 ? x : null;
+  // 帖子正文：去掉回复开头自动带的 @、结尾的图片/引用短链和控制字符。只有自己账号的帖子会被存下（见 apply）。
+  function cleanText(raw, reply) {
+    let s = typeof raw === 'string' ? raw.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>') : '';
+    if (reply) s = s.replace(/^(?:@[A-Za-z0-9_]{1,15}\s+)+/, '');
+    s = s.replace(/(?:\s*https:\/\/t\.co\/[A-Za-z0-9]+)+\s*$/, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e]/g, '').trim();
+    return Array.from(s).slice(0, LIMITS.text).join('');
+  }
+  const meaningful = text => typeof text === 'string' && Array.from(text.replace(/https?:\/\/\S+|@[A-Za-z0-9_]{1,15}|\s+/g, '')).length >= 6;
   // 本地日历日序号（按本机时区）。
   const dayOf = t => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / DAY);
   function profile(u) {
@@ -33,7 +41,7 @@
           const t = time(Date.parse(legacy.created_at));
           if (t !== null) {
             if (posts.size >= LIMITS.batch) truncated = true;
-            else posts.set(pid, { id: pid, authorId, t, reply: !!id(legacy.in_reply_to_status_id_str), views: num(value.views?.count), likes: num(legacy.favorite_count), replies: num(legacy.reply_count), reposts: num(legacy.retweet_count), quotes: num(legacy.quote_count) });
+            else posts.set(pid, { id: pid, authorId, t, reply: !!id(legacy.in_reply_to_status_id_str), text: cleanText(value.note_tweet?.note_tweet_results?.result?.text || legacy.full_text, !!id(legacy.in_reply_to_status_id_str)) || undefined, views: num(value.views?.count), likes: num(legacy.favorite_count), replies: num(legacy.reply_count), reposts: num(legacy.retweet_count), quotes: num(legacy.quote_count) });
           }
         }
       }
@@ -51,6 +59,10 @@
     const posts = batch.posts.map(p => {
       if (!id(p?.id) || !id(p?.authorId) || time(p?.t) === null || typeof p.reply !== 'boolean') throw Error('成长帖子字段异常');
       const out = { id: p.id, authorId: p.authorId, t: p.t, reply: p.reply };
+      if (p.text != null) {
+        if (typeof p.text !== 'string' || Array.from(p.text).length > LIMITS.text) throw Error('成长正文字段异常');
+        const text = cleanText(p.text, false); if (text) out.text = text;
+      }
       for (const k of ['views', 'likes', 'replies', 'reposts', 'quotes']) { if (p[k] != null && num(p[k]) === null) throw Error('成长计数字段异常'); out[k] = p[k] == null ? null : p[k]; }
       return out;
     });
@@ -76,6 +88,8 @@
     }
     for (const p of clean.posts) {
       const old = a.posts[p.id], next = { a: p.authorId, t: p.t, r: p.reply ? 1 : 0, s: now };
+      // 正文只为自己的帖子保存（用来按数据挑「我的风格」例句）；别人的帖子只记数字。
+      if (a.meId && p.authorId === a.meId) { const x = p.text || old?.x; if (x) next.x = x; }
       for (const [k, short] of [['views', 'v'], ['likes', 'l'], ['replies', 'c'], ['reposts', 'rt'], ['quotes', 'q']]) next[short] = p[k] ?? old?.[short] ?? null;
       // 计数只会因删除而小幅回落；取较新的观察值。
       a.posts[p.id] = next;
@@ -134,6 +148,29 @@
       .map(p => ({ id: p.id, t: p.t, reply: !!p.r, views: p.v, likes: p.l, replies: p.c, reposts: p.rt, quotes: p.q, url: `https://x.com/${me?.handle || h}/status/${p.id}` }));
     return out;
   }
+  // 「我的风格」例句候选：最近 N 天自己发的帖子里，表现最好的原创（按浏览）和回复（按赞 + 2×回复）。
+  // ratio = 这条的数字 ÷ 同类帖子的中位数，即「是你平时的几倍」。
+  function styleCandidates(state, { viewer, days = 60, originals = 12, replies = 8 } = {}, now = Date.now()) {
+    if (![30, 60, 90].includes(days) || !Number.isSafeInteger(originals) || !Number.isSafeInteger(replies) || originals < 0 || replies < 0 || originals + replies > 60) throw Error('风格候选参数异常');
+    const { handle: h, account: a } = resolveAccount(state, viewer), from = dayOf(now) - days + 1;
+    const out = { handle: h, days, mine: 0, withText: 0, originals: [], replies: [] };
+    if (!a?.meId) return out;
+    const me = a.users[a.meId]?.handle || h;
+    const mine = Object.entries(a.posts).filter(([, p]) => p.a === a.meId && dayOf(p.t) >= from);
+    out.mine = mine.length;
+    const usable = mine.filter(([, p]) => meaningful(p.x)); out.withText = usable.length;
+    const pick = (list, metric, n) => {
+      const scored = list.map(([pid, p]) => [pid, p, metric(p)]).filter(([, , m]) => m !== null && m > 0);
+      const sorted = scored.map(([, , m]) => m).sort((x, y) => x - y), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+      const seen = new Set();
+      return scored.sort((x, y) => y[2] - x[2] || y[1].t - x[1].t).filter(([, p]) => { const k = p.x.replace(/\s+/g, ''); if (seen.has(k)) return false; seen.add(k); return true; })
+        .slice(0, n).map(([pid, p, m]) => ({ id: pid, text: p.x, reply: !!p.r, t: p.t, views: p.v ?? null, likes: p.l ?? null, replies: p.c ?? null, reposts: p.rt ?? null, quotes: p.q ?? null,
+          ratio: median > 0 ? Math.round(m / median * 10) / 10 : null, url: `https://x.com/${me}/status/${pid}` }));
+    };
+    out.originals = pick(usable.filter(([, p]) => !p.r), p => p.v ?? null, originals);
+    out.replies = pick(usable.filter(([, p]) => p.r), p => (p.l || 0) + 2 * (p.c || 0), replies);
+    return out;
+  }
   const TIERS = { all: [0, Infinity], s: [0, 1000], m: [1000, 10000], l: [10000, 100000], xl: [100000, Infinity] };
   const BOARDS = ['posts', 'speed', 'engage', 'growth'];
   function circle(state, { viewer, days = 7, tier = 'all', board = 'posts', limit = 50 } = {}, now = Date.now()) {
@@ -168,5 +205,5 @@
     out.me = mineRow ? { ...mineRow, rank: mineAt >= 0 ? mineAt + 1 : null, of: eligible.length } : null;
     return out;
   }
-  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, extract, validate, emptyState, apply, growth, circle, TIERS, BOARDS });
+  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, TIERS, BOARDS });
 })();

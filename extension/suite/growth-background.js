@@ -3,6 +3,7 @@ const G = globalThis.XSuiteGrowthCore;
 export const GROWTH_KEY = 'xSuite.growth.v1';
 export const GROWTH_GET_MESSAGE = 'X_SUITE_GROWTH_GET';
 export const GROWTH_OBSERVE_MESSAGE = 'X_SUITE_GROWTH_OBSERVE';
+export const GROWTH_STYLE_MESSAGE = 'X_SUITE_GROWTH_STYLE';
 
 export function installGrowth(api, { now = Date.now } = {}) {
   let queue = Promise.resolve();
@@ -24,6 +25,11 @@ export function installGrowth(api, { now = Date.now } = {}) {
       const viewer = G.handle(message.viewer) || undefined;
       return { ok: true, growth: G.growth(state, { viewer, days: message.days }, at), circle: G.circle(state, { viewer, days: message.days, tier: message.tier, board: message.board }, at) };
     }
+    if (message.type === GROWTH_STYLE_MESSAGE) {
+      if (!fromSuite(sender)) throw Error('风格候选只能从助手主页面读取');
+      const viewer = G.handle(message.viewer) || undefined;
+      return { ok: true, style: G.styleCandidates(await readState(), { viewer, days: message.days ?? 60 }, now()) };
+    }
     if (sender?.id !== api.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || new URL(sender.url).origin !== 'https://x.com') throw Error('成长数据来源异常');
     if (!G.handle(message.viewer)) throw Error('成长数据账号异常');
     const state = await readState();
@@ -33,7 +39,7 @@ export function installGrowth(api, { now = Date.now } = {}) {
     return { ok: true };
   }
   const listener = (message, sender, reply) => {
-    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE].includes(message?.type)) return false;
+    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE].includes(message?.type)) return false;
     const run = queue.then(() => process(message, sender)); queue = run.catch(() => {});
     run.then(reply, e => reply({ ok: false, error: e.message || '成长数据读取失败' })); return true;
   };

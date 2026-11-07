@@ -112,12 +112,14 @@ export function mountDirect(container, {api = globalThis.chrome} = {}) {
     finally { test.disabled = !validDirect(saved); }
   });
   load().catch(() => paint('读取设置失败，请刷新页面。'));
-  mountStyle(box, api, make, field);
+  // 「我的风格」单独放一块，不藏在默认收起的「API 直连设置」里。
+  mountStyle(container, api, make, field);
 }
 
 function mountStyle(box, api, make, field) {
-  const wrap = make('details', '', {open: true}); wrap.style.marginTop = '12px';
-  wrap.append(make('summary', '我的风格（AI回复会模仿这里的语气）'));
+  const wrap = make('details', '', {open: true, className: 'ai-style'});
+  Object.assign(wrap.style, {border: '1px solid #8884', borderRadius: '12px', padding: '10px 14px', margin: '12px 0'});
+  wrap.append(make('summary', '我的风格（AI回复、发帖助手、审稿都按这里的语气）'));
   const guide = make('textarea', '', {rows: 7, maxLength: 2000, spellcheck: false});
   const samples = make('textarea', '', {rows: 12, spellcheck: false, placeholder: '每行一条你自己写过的回复或帖子'});
   const grid = make('div'); Object.assign(grid.style, {display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '10px', margin: '8px 0'});
@@ -135,4 +137,67 @@ function mountStyle(box, api, make, field) {
     await api.storage.local.set({[STYLE_KEY]: value}); fill(value, `已保存：${value.samples.length} 条例句。下次点「AI回复」生效。`);
   });
   reset.addEventListener('click', async () => { await api.storage.local.remove(STYLE_KEY); fill(DEFAULT_STYLE, '已恢复默认风格。'); });
+  mountStylePicker(wrap, grid, samples, api, make);
+}
+
+// 按数据挑例句：从成长看板记下的「自己发的帖子」里，挑表现最好的原创和回复，勾选后放进例句框（保存仍由你点）。
+const shortNum = n => n == null ? '—' : n >= 10000 ? (Math.round(n / 1000) / 10) + '万' : String(n);
+function mountStylePicker(wrap, grid, samples, api, make) {
+  const box = make('div', '', {className: 'style-picker'});
+  Object.assign(box.style, {border: '1px dashed #8886', borderRadius: '10px', padding: '8px 10px', margin: '8px 0'});
+  const head = make('div'); Object.assign(head.style, {display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center'});
+  const pick = make('button', '从我的帖子里挑例句', {type: 'button', className: 'btn'}), days = make('select');
+  days.setAttribute('aria-label', '时间范围');
+  for (const [v, t] of [[30, '最近 30 天'], [60, '最近 60 天'], [90, '最近 90 天']]) days.append(make('option', t, {value: String(v)}));
+  days.value = '60'; days.style.width = 'auto';
+  head.append(make('strong', '按数据挑例句'), pick, days);
+  const status = make('p', '按你自己帖子的浏览、点赞和回复，挑出表现最好的原创和回复当例句。只有你自己发的帖子会记下正文，都存在本机。', {role: 'status'});
+  Object.assign(status.style, {fontSize: '13px', margin: '6px 0'});
+  const list = make('div'); Object.assign(list.style, {display: 'flex', flexDirection: 'column', gap: '6px'});
+  const actions = make('div'); Object.assign(actions.style, {display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px'}); actions.hidden = true;
+  const replace = make('button', '用选中的替换例句', {type: 'button', className: 'btn'}), append = make('button', '追加到例句', {type: 'button'});
+  actions.append(replace, append); box.append(head, status, list, actions);
+  wrap.insertBefore(box, grid.nextSibling);
+  const flat = t => t.replace(/\s*\n+\s*/g, ' ').trim();
+  function row(c) {
+    const label = make('label'); Object.assign(label.style, {display: 'flex', gap: '8px', alignItems: 'flex-start', border: '1px solid #8883', borderRadius: '8px', padding: '6px 8px', cursor: 'pointer'});
+    const check = make('input', '', {type: 'checkbox', checked: true}); Object.assign(check.style, {width: 'auto', flex: '0 0 auto', marginTop: '3px'});
+    check.dataset.text = flat(c.text);
+    const body = make('span'); Object.assign(body.style, {minWidth: '0', flex: '1 1 auto', textAlign: 'left'});
+    const text = make('span', c.text); Object.assign(text.style, {display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'});
+    const when = new Date(c.t).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'});
+    const meta = make('small', `${c.reply ? '回复' : '原创'} · ${when} · 浏览 ${shortNum(c.views)} · 赞 ${shortNum(c.likes)} · 评 ${shortNum(c.replies)}` + (c.ratio ? ` · 是你平时的 ${c.ratio} 倍` : ''));
+    Object.assign(meta.style, {display: 'block', opacity: '.7'});
+    body.append(text, meta); label.append(check, body); return label;
+  }
+  pick.addEventListener('click', async () => {
+    pick.disabled = true; status.textContent = '正在从你的帖子数据里挑…'; list.replaceChildren(); actions.hidden = true;
+    try {
+      const r = await api.runtime.sendMessage({type: 'X_SUITE_GROWTH_STYLE', days: Number(days.value)});
+      if (!r?.ok) { status.textContent = '读取失败：' + (r?.error || '扩展后台没响应，请重新加载扩展'); return; }
+      const st = r.style, all = [...st.originals, ...st.replies];
+      if (!all.length) {
+        status.textContent = st.mine && !st.withText
+          ? `记到了你 ${st.mine} 条帖子的数据，但还没有正文（这个功能是新加的）。打开你的 X 主页，往下刷一刷「帖子」和「回复」两栏，再回来点一次。`
+          : '还没有足够的数据：打开你的 X 主页，往下刷一刷「帖子」和「回复」两栏，再回来点一次。';
+        return;
+      }
+      if (st.originals.length) list.append(make('strong', `表现最好的原创（${st.originals.length}）`), ...st.originals.map(row));
+      if (st.replies.length) list.append(make('strong', `表现最好的回复（${st.replies.length}）`), ...st.replies.map(row));
+      actions.hidden = false;
+      status.textContent = `@${st.handle} · ${st.days} 天内有正文的帖子 ${st.withText} 条，挑出 ${all.length} 条。不像你的取消勾选，再点下面的按钮。`;
+    } catch { status.textContent = '读取失败：扩展后台没响应，请重新加载扩展。'; }
+    finally { pick.disabled = false; }
+  });
+  const chosen = () => [...list.querySelectorAll('input[type=checkbox]')].filter(c => c.checked).map(c => c.dataset.text).filter(Boolean);
+  function put(mode) {
+    const picked = chosen(); if (!picked.length) { status.textContent = '先勾选至少一条。'; return; }
+    const existing = mode === 'append' ? samples.value.split('\n').map(x => x.trim()).filter(Boolean) : [];
+    const merged = [...new Set([...existing, ...picked])].slice(0, STYLE_MAX_SAMPLES);
+    samples.value = merged.join('\n');
+    status.textContent = `已放进例句框（共 ${merged.length} 条${mode === 'append' && existing.length + picked.length > STYLE_MAX_SAMPLES ? `，超过 ${STYLE_MAX_SAMPLES} 条的部分没放进去` : ''}）。看一眼没问题，就点「保存风格」。`;
+    samples.focus();
+  }
+  replace.addEventListener('click', () => put('replace'));
+  append.addEventListener('click', () => put('append'));
 }
