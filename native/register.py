@@ -13,19 +13,22 @@ NAME = 'com.canghai.x_suite'
 BROWSERS = {'chrome': 'Google/Chrome/NativeMessagingHosts', 'edge': 'Microsoft Edge/NativeMessagingHosts'}
 
 
-def registration(extension_id, browser, home=None):
-    if not re.fullmatch(r'[a-p]{32}', extension_id or '') or browser not in BROWSERS:
+def registration(extension_id, browser, home=None, python=None):
+    # extension_id 可以是一个 ID，也可以是多个（例如「X统一助手」和「X统一助手 2」两份）。
+    ids = [extension_id] if isinstance(extension_id, str) or extension_id is None else list(extension_id)
+    if not ids or not all(re.fullmatch(r'[a-p]{32}', value or '') for value in ids) or browser not in BROWSERS:
         raise ValueError('扩展 ID 必须是 32 位 a–p 字母，浏览器必须是 chrome 或 edge。')
+    ids = list(dict.fromkeys(ids))
     home = Path.home() if home is None else Path(home)
-    origin = 'chrome-extension://' + extension_id + '/'
+    origins = ['chrome-extension://' + value + '/' for value in ids]
     directory = home / 'Library' / 'Application Support'
     launcher = directory / 'XSuiteAI' / ('launcher-' + browser)
     target = directory / BROWSERS[browser] / (NAME + '.json')
     manifest = {'name': NAME, 'description': 'X 统一助手本机 AI 连接器', 'path': str(launcher),
-                'type': 'stdio', 'allowed_origins': [origin]}
+                'type': 'stdio', 'allowed_origins': origins}
     host = Path(__file__).resolve().with_name('host.py')
     # Fixed launcher only. Browser arguments are forwarded as individual arguments.
-    command = 'exec ' + shlex.quote(sys.executable) + ' -I ' + shlex.quote(str(host)) + ' --allowed-origin ' + shlex.quote(origin) + ' "$@"\n'
+    command = 'exec ' + shlex.quote(python or sys.executable) + ' -I ' + shlex.quote(str(host)) + ''.join(' --allowed-origin ' + shlex.quote(o) for o in origins) + ' "$@"\n'
     return target, launcher, manifest, '#!/bin/sh\n' + command
 
 

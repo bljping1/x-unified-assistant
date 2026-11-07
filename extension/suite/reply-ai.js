@@ -5,13 +5,21 @@
   if (location.origin !== 'https://x.com' || window.top !== window || globalThis.__xSuiteReplyAI) return;
   if (!globalThis.chrome?.runtime?.id) return;
   const MAX_INPUT = 4000, MAX_DRAFT = 280, WAIT_MS = 8000;
-  const SETUP = '还没设置 AI：点右侧「API 设置」，在「一键直连」里选 DeepSeek 或 ChatGPT，粘贴 API Key 保存';
+  const LOCAL = '双击 X统一助手 文件夹里的「连接本机AI.command」';
+  const SETUP = '「API 直连」还没填 Key：在右上角换成本机 ChatGPT / Claude，或到「API 设置」填 Key';
+  // 用哪个 AI：和设置页、发帖助手共用同一个选择（x-suite:ai-source:v1）。
+  const SOURCE_KEY = 'x-suite:ai-source:v1', DIRECT_KEY = 'x-suite:direct-ai:v1', SETTINGS_KEY = 'x-suite:ai-settings:v1';
+  const SOURCES = [['codex', '本机 ChatGPT'], ['claude', '本机 Claude'], ['direct', 'API 直连']];
   const ERRORS = {
-    NOT_CONFIGURED: SETUP, API_KEY_REQUIRED: SETUP, NATIVE_UNAVAILABLE: SETUP, CONFIG_UNSAFE: SETUP, AI_SETTINGS_UNAVAILABLE: SETUP,
-    API_KEY_INVALID: 'API Key 无效：到「API 设置 → 一键直连」重新粘贴', API_BALANCE: 'AI 账户余额不足，请到服务商后台充值',
+    NOT_CONFIGURED: SETUP, API_KEY_REQUIRED: SETUP, AI_SETTINGS_UNAVAILABLE: '读取 AI 设置失败，刷新页面再试',
+    NATIVE_UNAVAILABLE: '本机连接器还没装好：' + LOCAL, CONFIG_UNSAFE: '本机 AI 设置有问题：' + LOCAL,
+    CLI_NOT_FOUND: '这台 Mac 上没找到这个 AI：' + LOCAL + '，按提示安装或登录', CLI_DISABLED: '本机 AI 还没启用：' + LOCAL,
+    CLI_CAPABILITY_UNSUPPORTED: '本机 AI 版本太旧，更新后再' + LOCAL, CLI_FAILED: '本机 AI 运行出错（没登录 / 额度用完 / 网络不通）：' + LOCAL + ' 检查',
+    CLI_TOOL_ACTIVITY: 'AI 想调用工具，已拦下，这次作废；再点一次', NATIVE_FAILED: '本机连接器出错，再点一次', NATIVE_PROTOCOL_ERROR: '本机连接器出错，再点一次',
+    API_KEY_INVALID: 'API Key 无效：到「API 设置 → API 直连设置」重新粘贴', API_BALANCE: 'AI 账户余额不足，请到服务商后台充值',
     API_RATE_LIMIT: '请求太频繁，稍等再点', API_MODEL_INVALID: '模型名不对：到「一键直连」换回默认模型',
-    API_NETWORK_ERROR: '连不上 AI 接口：ChatGPT 需要开代理，DeepSeek 一般可直连', API_HTTP_ERROR: 'AI 接口返回错误，稍后再试',
-    API_RESPONSE_INVALID: 'AI 返回内容异常，再试一次', BUSY: '另一个 AI 任务正在进行，稍后再点', TIMEOUT: '生成超时，再点一次试试',
+    API_NETWORK_ERROR: '连不上 AI 接口：ChatGPT API 需要开代理，DeepSeek 一般可直连', API_HTTP_ERROR: 'AI 接口返回错误，稍后再试',
+    API_RESPONSE_INVALID: 'AI 返回内容异常，再试一次', BUSY: '另一个 AI 任务正在进行，稍后再点', TIMEOUT: '生成超时，再点一次试试（本机 AI 第一次会慢一些）',
     CANCELLED: '已取消', UNTRUSTED_SENDER: '扩展刚更新，请刷新页面后再试', EXTENSION_UNAVAILABLE: '扩展刚更新，请刷新页面后再试',
   };
   const say = code => ERRORS[code] || `生成失败（${String(code || '未知错误').slice(0, 60)}）`;
@@ -29,7 +37,9 @@
     .xra-drafts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
     .xra-draft{appearance:none;text-align:left;border:1px solid rgba(128,128,128,.4);border-radius:10px;background:transparent;color:inherit;padding:7px 10px;cursor:pointer;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
     .xra-draft:hover{border-color:#1d9bf0}.xra-draft[aria-pressed=true]{border-color:#1d9bf0;background:rgba(29,155,240,.14)}
-    .xra-note{margin-top:6px;font-size:12px;opacity:.65}`;
+    .xra-note{margin-top:6px;font-size:12px;opacity:.65}
+    .xra-src{appearance:auto;flex:0 0 auto;max-width:120px;border:1px solid rgba(29,155,240,.45);border-radius:8px;background:transparent;color:inherit;font:12px/1.2 inherit;padding:3px 4px;cursor:pointer}
+    .xra-float[data-theme=dark] .xra-src option{background:#15202b;color:#e7e9ea}`;
   (document.head || document.documentElement).append(css);
 
   // —— 悬浮面板（唯一一个）——
@@ -37,7 +47,9 @@
   panel.dataset.xra = 'panel';
   const head = make('div', 'xra-head'), title = make('span', 'xra-title', 'AI回复'), status = make('span', 'xra-status'), action = make('button', 'xra-link'), close = make('button', 'xra-link', '×');
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); action.type = close.type = 'button'; close.setAttribute('aria-label', '关闭 AI 回复面板');
-  head.append(title, status, action, close);
+  const source = make('select', 'xra-src'); source.setAttribute('aria-label', '用哪个 AI 生成'); source.title = '用哪个 AI 生成（和设置页、发帖助手同步）';
+  for (const [value, label] of SOURCES) { const o = make('option', '', label); o.value = value; source.append(o); }
+  head.append(title, source, status, action, close);
   const drafts = make('div', 'xra-drafts'), note = make('div', 'xra-note', '点哪条就换成哪条，填进去后可以直接改；AI 不会替你点回复。');
   panel.append(head, drafts, note);
   const state = { editor: null, ctx: null, busy: false, requestId: null, list: [], chosen: -1, origin: null };
@@ -115,7 +127,7 @@
   async function generate(ctx, editor, origin) {
     if (state.busy || disposed) return;
     Object.assign(state, { ctx, editor, origin, busy: true, list: [], chosen: -1, requestId: 'xr-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24) });
-    renderDrafts(); show('正在根据原帖生成回复…'); flash(origin, '生成中…');
+    renderDrafts(); show('正在用「' + (source.selectedOptions[0]?.textContent || 'AI') + '」生成回复…' + (source.value === 'direct' ? '' : '（本机约 10–60 秒）')); flash(origin, '生成中…');
     let result;
     try { result = await chrome.runtime.sendMessage({ type: 'X_SUITE_AI', task: 'x_reply', input: buildInput(ctx), requestId: state.requestId }); }
     catch { result = { ok: false, error: 'EXTENSION_UNAVAILABLE' }; }
@@ -135,6 +147,22 @@
     else if (state.ctx) generate(state.ctx, state.editor?.isConnected ? state.editor : findReplyEditor(), null);
   });
   close.addEventListener('click', e => { if (e.isTrusted) hide(); });
+  const validDirect = d => !!(d && typeof d === 'object' && ['deepseek', 'openai'].includes(d.provider) && typeof d.apiKey === 'string' && d.apiKey.length >= 8);
+  async function syncSource() {
+    try {
+      const s = await chrome.storage.local.get([SOURCE_KEY, DIRECT_KEY, SETTINGS_KEY]);
+      const saved = s[SETTINGS_KEY]?.provider;
+      source.value = SOURCES.some(([v]) => v === s[SOURCE_KEY]) ? s[SOURCE_KEY] : validDirect(s[DIRECT_KEY]) ? 'direct' : ['codex', 'claude'].includes(saved) ? saved : saved === 'api' ? 'direct' : 'codex';
+    } catch { /* 扩展刚更新时读不到，保持原样 */ }
+  }
+  source.addEventListener('change', async e => {
+    if (!e.isTrusted) return;
+    try { await chrome.storage.local.set({ [SOURCE_KEY]: source.value }); } catch { show('扩展刚更新，请刷新页面后再试', true); return; }
+    if (!state.busy) show(`已切换到「${source.selectedOptions[0].textContent}」` + (state.ctx ? '，点「重新生成」试试' : ''));
+  });
+  const onStorage = (changes, area) => { if (area === 'local' && (changes[SOURCE_KEY] || changes[DIRECT_KEY])) void syncSource(); };
+  try { chrome.storage.onChanged.addListener(onStorage); } catch { /* ignore */ }
+  void syncSource();
 
   function replyContextFor(editor) {
     const dialog = editor.closest('[role="dialog"]');
@@ -195,7 +223,7 @@
   function schedule(delay = 250) { if (!scanTimer && !disposed) scanTimer = setTimeout(scan, delay); }
   const observer = new MutationObserver(records => { if (records.some(r => !panel.contains(r.target))) schedule(); });
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  function dispose() { disposed = true; observer.disconnect(); clearTimeout(scanTimer); css.remove(); panel.remove(); document.querySelectorAll('.xra-tl,.xra-tool').forEach(n => n.remove()); }
+  function dispose() { disposed = true; try { chrome.storage.onChanged.removeListener(onStorage); } catch { /* ignore */ } observer.disconnect(); clearTimeout(scanTimer); css.remove(); panel.remove(); document.querySelectorAll('.xra-tl,.xra-tool').forEach(n => n.remove()); }
   globalThis.__xSuiteReplyAI = Object.freeze({ parseDrafts, dispose });
   schedule(0);
 })();

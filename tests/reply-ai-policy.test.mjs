@@ -19,7 +19,7 @@ test('x.com content script may only run the x_reply task, without choosing a pro
     const ok = await ai.handle({type: 'X_SUITE_AI', task: 'x_reply', input: '原帖内容：你好', requestId: 'xr-000000001'}, xSender);
     assert.equal(ok.ok, true);
     const packet = f.sent.at(-1);
-    assert.deepEqual({...packet, input: undefined}, {op: 'run', requestId: 'xr-000000001', task: 'x_reply', input: undefined, provider: 'api'});
+    assert.deepEqual({...packet, input: undefined}, {op: 'run', requestId: 'xr-000000001', task: 'x_reply', input: undefined, provider: 'codex'}); // 什么都没选：默认本机 ChatGPT
     assert.match(packet.input, /^【我的风格】/); assert.match(packet.input, /例1：/); assert.ok(packet.input.endsWith('【要回复的帖子】\n原帖内容：你好'));
     for (const message of [
       {type: 'X_SUITE_AI', task: 'reply', input: 'x'},
@@ -27,6 +27,22 @@ test('x.com content script may only run the x_reply task, without choosing a pro
       {type: 'X_SUITE_AI', task: 'x_reply', input: 'x', provider: 'codex'},
       {type: 'X_SUITE_AI', task: 'x_reply', input: 'x'.repeat(6001)},
       {type: 'X_SUITE_AI_STATUS'}, {type: 'X_SUITE_AI_CONFIG_GET'},
+    ]) assert.equal((await ai.handle(message, xSender)).error, 'UNTRUSTED_SENDER', JSON.stringify(message).slice(0, 80));
+  } finally { ai.dispose(); }
+});
+
+test('x.com compose box may also run the 审稿 task (x_review) through the chosen AI, nothing else', async () => {
+  const f = fixture(), ai = installAI(f.api);
+  try {
+    const ok = await ai.handle({type: 'X_SUITE_AI', task: 'x_review', input: '【待审稿子】\n兄弟们早上好', requestId: 'rv-000000001'}, xSender);
+    assert.equal(ok.ok, true);
+    const packet = f.sent.at(-1);
+    assert.equal(packet.task, 'x_review'); assert.equal(packet.provider, 'codex');
+    assert.match(packet.input, /^【我的风格】/); assert.ok(packet.input.endsWith('\n\n【待审稿子】\n兄弟们早上好'));
+    assert.doesNotMatch(packet.input, /要回复的帖子/);
+    for (const message of [
+      {type: 'X_SUITE_AI', task: 'review', input: 'x'}, {type: 'X_SUITE_AI', task: 'x_post', input: 'x'},
+      {type: 'X_SUITE_AI', task: 'x_review', input: 'x', provider: 'claude'}, {type: 'X_SUITE_AI', task: 'x_review', input: 'x'.repeat(6001)},
     ]) assert.equal((await ai.handle(message, xSender)).error, 'UNTRUSTED_SENDER', JSON.stringify(message).slice(0, 80));
   } finally { ai.dispose(); }
 });

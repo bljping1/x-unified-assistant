@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X 统一助手",
-  "version": "0.9.4",
+  "version": "0.9.6",
   "description": "整合 X 关系管理、双向标签、国内热点、素材收藏、信息流过滤、AI 分析与创作、多平台卡片分发。无 Web3。",
   "icons": {
     "16": "assets/icons/icon-16.png",
@@ -164,7 +164,8 @@
         "https://x.com/*"
       ],
       "js": [
-        "suite/reply-ai.js"
+        "suite/reply-ai.js",
+        "suite/review-ai.js"
       ],
       "run_at": "document_idle"
     }

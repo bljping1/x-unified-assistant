@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>发帖助手</title>
+<style>
+:root{color-scheme:light;--ink:#192938;--muted:#627386;--line:#dce5ec;--blue:#2361ec;--paper:#f4f7fa;--card:#fff;--soft:#edf3ff;--ok:#14866d;--warn:#b25b00;--bad:#c0392b}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e6edf3;--muted:#9aa9b8;--line:#2a3542;--blue:#5b8cff;--paper:#0f151b;--card:#161e27;--soft:#1c2a40}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 13px}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+:focus-visible{outline:3px solid #6ea1ff;outline-offset:2px}
+textarea,input{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--card)}textarea{min-height:110px;resize:vertical}
+a{color:var(--blue);text-decoration:none}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+.bar{max-width:1100px;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:750;font-size:17px;margin-right:auto}.brand small{display:block;font-weight:400;font-size:11px;color:var(--muted)}
+nav{display:flex;gap:6px}
+main{max-width:1100px;margin:auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+.muted{color:var(--muted);font-size:13px}.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:2px 9px;color:var(--muted);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:currentColor}.chip.bad{color:var(--bad);border-color:currentColor}
+.item{display:grid;grid-template-columns:34px 1fr auto;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.rank{font-weight:700;color:var(--muted);text-align:center;padding-top:2px}.title{font-weight:600}
+.heat{font-variant-numeric:tabular-nums;text-align:right;font-size:13px;color:var(--muted)}.heat b{display:block;color:var(--ink);font-size:16px}
+.fit{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 7px;margin-left:6px;vertical-align:1px}
+.fit.hi{background:#e3f6ef;color:#0d6b55}.fit.mid{background:#fff4e0;color:#8a4b00}.fit.lo{background:#f2f4f7;color:#627386}
+@media (prefers-color-scheme:dark){.fit.hi{background:#12352b;color:#6fd3b3}.fit.mid{background:#3a2a10;color:#f0b35a}.fit.lo{background:#222b35;color:#9aa9b8}}
+.angle{font-size:13px;color:var(--muted)}.actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.actions button{padding:4px 10px;font-size:13px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:14px}
+.topic{background:var(--soft);border-radius:10px;padding:10px 12px;font-size:14px}
+.count[data-over=true]{color:var(--bad);font-weight:700}
+#status{min-height:22px}
+.login{max-width:360px;margin:12vh auto}
+.drafts li{margin:8px 0;font-size:14px}.drafts{padding-left:18px}
+@media (max-width:760px){.grid2{grid-template-columns:1fr}.item{grid-template-columns:26px 1fr}.heat{grid-column:2;text-align:left}.heat b{display:inline;margin-right:6px}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<section class="login card" id="login" hidden>
+  <h2 style="margin-top:0">发帖助手</h2>
+  <p class="muted">输入你在 Cloudflare 后台设置的访问密码。</p>
+  <form id="login-form" class="row"><input id="password" type="password" autocomplete="current-password" aria-label="访问密码" placeholder="访问密码" required><button class="primary" type="submit">进入</button></form>
+  <p class="muted" id="login-msg" role="alert"></p>
+</section>
+<div id="app" hidden>
+<header><div class="bar">
+  <div class="brand">发帖助手<small>今日看板 · 写帖子 · 只生成草稿，发不发你决定</small></div>
+  <nav aria-label="页面"><button data-page="board" aria-pressed="true">今日看板</button><button data-page="write">写帖子</button><button data-page="style">我的风格</button></nav>
+</div></header>
+<main>
+<p id="status" class="muted" role="status" aria-live="polite"></p>
+
+<section data-view="board">
+  <div class="card">
+    <div class="row"><b class="grow">各平台此刻在聊什么</b><button id="score" title="让 AI 判断哪些热点适合你的账号">AI 挑选题</button><button id="refresh">刷新</button></div>
+    <p class="muted" style="margin:6px 0 8px">同一件事在多个平台上榜会合并成一条，平台越多、排名越靠前，热度越高。</p>
+    <div class="chips" id="sources"></div>
+    <div class="chips" id="filters" style="margin-top:10px"></div>
+  </div>
+  <div class="card" id="list"><p class="muted">正在读取…</p></div>
+  <p class="muted">来源：微博、知乎、百度、抖音（NewsNow 公开榜单）；X 中文热帖（xbangdan）；AI 热点与精选（aihot.news 公开接口，个人使用）。</p>
+</section>
+
+<section data-view="write" hidden>
+  <div class="grid2">
+    <div class="card">
+      <div class="topic" id="topic">还没选热点：去「今日看板」点「用这条写」，或者直接写几句要点。</div>
+      <p class="muted" style="margin:12px 0 6px">写法</p><div class="chips" id="styles"></div>
+      <p class="muted" id="style-hint" style="margin:6px 0"></p>
+      <div class="row" style="margin:8px 0"><span class="muted">长度</span><button data-len="short" aria-pressed="true">短帖</button><button data-len="long">长帖</button></div>
+      <textarea id="notes" placeholder="补充要点（可选）：你想说的观点、细节……"></textarea>
+      <div class="row" style="margin-top:10px"><button class="primary" id="generate">生成</button><label class="row muted" style="gap:4px"><input type="checkbox" id="link" checked style="width:auto"> 附上原文链接</label></div>
+    </div>
+    <div class="card">
+      <textarea id="output" placeholder="生成的帖子会出现在这里，可以直接改。" style="min-height:220px"></textarea>
+      <div class="row" style="margin-top:8px"><span class="count muted grow" id="count">0 / 280</span><button id="copy" disabled>复制</button><button id="post" disabled>去 X 发布</button><button id="save" disabled>存草稿</button></div>
+      <p class="muted" style="margin:14px 0 4px">草稿（只存在这台设备的浏览器里）</p><ol class="drafts" id="drafts"></ol>
+    </div>
+  </div>
+</section>
+
+<section data-view="style" hidden>
+  <div class="card">
+    <label for="profile"><b>账号定位</b> <span class="muted">（AI 挑选题时参考）</span></label>
+    <textarea id="profile" style="min-height:70px"></textarea>
+    <label for="guide" style="display:block;margin-top:12px"><b>我的说话风格</b> <span class="muted">每行一条</span></label>
+    <textarea id="guide"></textarea>
+    <label for="samples" style="display:block;margin-top:12px"><b>我写过的话</b> <span class="muted">每行一句，AI 只学语气，不照抄</span></label>
+    <textarea id="samples" style="min-height:180px"></textarea>
+    <div class="row" style="margin-top:10px"><button class="primary" id="style-save">保存</button><button id="style-reset">恢复默认</button><span class="muted" id="style-msg"></span></div>
+    <p class="muted">保存在这台设备的浏览器里；换设备需要重新保存一次。</p>
+  </div>
+</section>
+</main>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s), el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
+  const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+  let config = null, data = null, filter = 'all', scores = store.get('xa.scores', {}), topic = null, style = 'mine', length = 'short', busy = false;
+  const say = (t, bad) => { $('#status').textContent = t || ''; $('#status').style.color = bad ? 'var(--bad)' : ''; };
+  async function api(path, body) {
+    const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const d = await r.json().catch(() => ({ error: '服务器返回异常' }));
+    if (r.status === 401 && d.login) { showLogin(); throw Error(d.error); }
+    if (!r.ok) throw Error(d.error || '出错了'); return d;
+  }
+  function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#password').focus(); }
+  $('#login-form').onsubmit = async e => { e.preventDefault(); $('#login-msg').textContent = ''; try { await api('/api/login', { password: $('#password').value }); $('#password').value = ''; start(); } catch (err) { $('#login-msg').textContent = err.message; } };
+  // —— 页面切换 ——
+  function page(name) { document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.page === name))); document.querySelectorAll('[data-view]').forEach(v => v.hidden = v.dataset.view !== name); store.set('xa.page', name); }
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => page(b.dataset.page));
+  // —— 我的风格 ——
+  const myStyle = () => store.get('xa.style', null), myProfile = () => store.get('xa.profile', '') || config?.defaultProfile || '';
+  function fillStyle() { const s = myStyle() || config.defaultStyle; $('#guide').value = s.guide; $('#samples').value = (s.samples || []).join('\n'); $('#profile').value = myProfile(); }
+  $('#style-save').onclick = () => { store.set('xa.style', { guide: $('#guide').value.trim(), samples: $('#samples').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 60) }); store.set('xa.profile', $('#profile').value.trim()); $('#style-msg').textContent = '已保存'; };
+  $('#style-reset').onclick = () => { store.set('xa.style', null); store.set('xa.profile', ''); fillStyle(); $('#style-msg').textContent = '已恢复默认'; };
+  // —— 今日看板 ——
+  const fitClass = n => n >= 70 ? 'hi' : n >= 45 ? 'mid' : 'lo';
+  function rows() {
+    if (!data) return [];
+    if (filter === 'all') return data.board;
+    if (filter === 'multi') return data.board.filter(b => b.platformCount > 1);
+    if (filter === 'fit') return data.board.filter(b => scores[b.key]?.fit != null).sort((a, b) => scores[b.key].fit - scores[a.key].fit);
+    const s = data.sources.find(s => s.id === filter); return (s?.items || []).map(it => ({ key: s.id + ':' + it.rank, title: it.title, url: it.url, extra: it.extra, heat: null, platformCount: 1, hits: [{ id: s.id, label: s.label, rank: it.rank, url: it.url }] }));
+  }
+  function paintBoard() {
+    const src = $('#sources'); src.replaceChildren(...data.sources.map(s => { const c = el('span', 'chip ' + (s.error && !s.items.length ? 'bad' : 'ok'), `${s.label} ${s.items.length ? s.items.length + ' 条' : '失败'}`); c.title = s.error || (s.fetchedAt ? '更新于 ' + new Date(s.fetchedAt).toLocaleTimeString('zh-CN', { hour12: false }) : ''); return c; }));
+    const f = $('#filters'); f.replaceChildren(...[['all', '综合热度'], ['multi', '多平台'], ['fit', '适合我'], ...data.sources.map(s => [s.id, s.label])].map(([id, label]) => { const b = el('button', '', label); b.setAttribute('aria-pressed', String(filter === id)); b.onclick = () => { filter = id; paintBoard(); }; return b; }));
+    const list = rows().slice(0, 60), box = $('#list');
+    if (!list.length) { box.replaceChildren(el('p', 'muted', filter === 'fit' ? '还没打分：点上面的「AI 挑选题」。' : '这里暂时没有数据，点「刷新」再试。')); return; }
+    box.replaceChildren(...list.map((b, i) => {
+      const row = el('div', 'item'), body = el('div'), t = el('div', 'title', b.title), sc = scores[b.key];
+      if (sc?.fit != null) { const badge = el('span', 'fit ' + fitClass(sc.fit), sc.fit + ' 分'); badge.title = (sc.by === 'jev' ? 'Jev' : 'DeepSeek') + ' 判断的适合程度' + (sc.category ? ' · ' + sc.category : ''); t.append(badge); }
+      body.append(t);
+      if (sc?.angle) body.append(el('div', 'angle', '切入：' + sc.angle));
+      const chips = el('div', 'chips'); chips.style.marginTop = '4px';
+      for (const h of b.hits) { const c = el(h.url ? 'a' : 'span', 'chip', `${h.label} #${h.rank}`); if (h.url) { c.href = h.url; c.target = '_blank'; c.rel = 'noopener noreferrer'; } chips.append(c); }
+      body.append(chips);
+      const act = el('div', 'actions'), use = el('button', 'primary', '用这条写'); use.onclick = () => pick(b); act.append(use);
+      if (b.url) { const a = el('a', '', '打开原文 ↗'); a.href = b.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.style.fontSize = '13px'; a.style.alignSelf = 'center'; act.append(a); }
+      body.append(act);
+      const heat = el('div', 'heat'); if (b.heat != null) { heat.append(el('b', '', String(b.heat)), document.createTextNode(b.platformCount > 1 ? b.platformCount + ' 个平台' : '热度')); }
+      row.append(el('div', 'rank', String(i + 1)), body, heat); return row;
+    }));
+  }
+  async function loadBoard(force) {
+    $('#refresh').disabled = true; say(force ? '正在刷新各平台…' : '正在读取各平台…');
+    try { data = await api('/api/board' + (force ? '?force=1' : '')); say('更新于 ' + new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })); paintBoard(); }
+    catch (e) { say(e.message, true); } finally { $('#refresh').disabled = false; }
+  }
+  $('#refresh').onclick = () => loadBoard(true);
+  $('#score').onclick = async () => {
+    if (!data) return; const top = data.board.slice(0, 20); $('#score').disabled = true; say('AI 正在判断哪些适合你发…（约 10–30 秒）');
+    try { const r = await api('/api/score', { profile: myProfile(), items: top.map(b => ({ key: b.key, title: b.title, extra: b.extra, platforms: b.hits.map(h => h.label).join('、') })) });
+      scores = { ...scores, ...Object.fromEntries(Object.entries(r.scores).filter(([, v]) => !v.error)) }; store.set('xa.scores', Object.fromEntries(Object.entries(scores).slice(-200)));
+      filter = 'fit'; paintBoard(); say(`已用 ${r.by === 'jev' ? 'Jev' : 'DeepSeek'} 给前 ${top.length} 条打分。`); }
+    catch (e) { say(e.message, true); } finally { $('#score').disabled = false; }
+  };
+  // —— 写帖子 ——
+  function pick(b) { const h = b.hits[0]; topic = { title: b.title, source: b.hits.map(x => x.label).join('、'), rank: h?.rank || null, extra: b.extra || '', url: b.url }; paintTopic(); page('write'); window.scrollTo(0, 0); run(); }
+  function paintTopic() { $('#topic').textContent = topic ? `当前热点 · ${topic.source}：${topic.title}` : '还没选热点：去「今日看板」点「用这条写」，或者直接写几句要点。'; }
+  function xLength(s) { let n = 0; s = String(s || '').replace(/https?:\/\/\S+/g, () => { n += 23; return ''; }); for (const ch of s) n += /[ᄀ-ᇿ⺀-꓏가-힯豈-﫿︰-﹏＀-￯　-〿]/.test(ch) || ch.codePointAt(0) > 0xffff ? 2 : 1; return n; }
+  function paintOut() { const v = $('#output').value, n = xLength(v); $('#count').textContent = n + ' / 280'; $('#count').dataset.over = String(length === 'short' && n > 280); for (const id of ['#copy', '#post', '#save']) $(id).disabled = !v.trim(); $('#generate').textContent = busy ? '生成中…' : v.trim() ? '重新生成' : '生成'; $('#generate').disabled = busy; }
+  $('#output').oninput = paintOut;
+  function paintStyles() { $('#styles').replaceChildren(...config.styles.map(s => { const b = el('button', '', s.label); b.setAttribute('aria-pressed', String(s.id === style)); b.onclick = () => { style = s.id; paintStyles(); }; return b; })); $('#style-hint').textContent = config.styles.find(s => s.id === style)?.hint || ''; }
+  document.querySelectorAll('[data-len]').forEach(b => b.onclick = () => { length = b.dataset.len; document.querySelectorAll('[data-len]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); paintOut(); });
+  async function run() {
+    if (busy) return; if (!topic && !$('#notes').value.trim()) { say('先选一条热点或写几句要点。', true); return; }
+    busy = true; paintOut(); say('正在生成…');
+    try { const r = await api('/api/generate', { topic, notes: $('#notes').value, style, length, withLink: $('#link').checked, myStyle: myStyle() }); $('#output').value = r.post; say('生成好了，可以直接改。发不发由你决定。'); }
+    catch (e) { say(e.message, true); } finally { busy = false; paintOut(); }
+  }
+  $('#generate').onclick = run;
+  $('#link').onchange = () => { const v = $('#output').value; if (!topic?.url || !v.trim()) return; const body = v.split('\n').filter(l => l.trim() !== topic.url).join('\n').replace(/\s+$/, ''); $('#output').value = $('#link').checked ? body + '\n\n' + topic.url : body; paintOut(); };
+  $('#copy').onclick = async () => { try { await navigator.clipboard.writeText($('#output').value); say('已复制。'); } catch { $('#output').select(); say('请手动复制（已选中）。'); } };
+  $('#post').onclick = () => window.open('https://x.com/intent/post?text=' + encodeURIComponent($('#output').value), '_blank', 'noopener');
+  function paintDrafts() { const list = store.get('xa.drafts', []); $('#drafts').replaceChildren(...(list.length ? list.map((d, i) => { const li = el('li'), a = el('a', '', d.text.slice(0, 60) + (d.text.length > 60 ? '…' : '')); a.href = '#'; a.onclick = e => { e.preventDefault(); $('#output').value = d.text; paintOut(); }; const del = el('button', '', '删'); del.style.cssText = 'padding:0 6px;margin-left:6px;font-size:12px'; del.onclick = () => { const l = store.get('xa.drafts', []); l.splice(i, 1); store.set('xa.drafts', l); paintDrafts(); }; li.append(a, del); return li; }) : [el('li', 'muted', '还没有草稿')])); }
+  $('#save').onclick = () => { const l = store.get('xa.drafts', []); l.unshift({ text: $('#output').value.trim(), at: Date.now() }); store.set('xa.drafts', l.slice(0, 30)); paintDrafts(); say('已存草稿。'); };
+  async function start() {
+    try { config = await api('/api/config'); } catch (e) { if (!$('#login').hidden) return; say(e.message, true); return; }
+    $('#login').hidden = true; $('#app').hidden = false; fillStyle(); paintStyles(); paintTopic(); paintOut(); paintDrafts(); page(store.get('xa.page', 'board'));
+    if (!config.ai) say('提示：服务器还没填 DeepSeek Key，看板能用，写帖子要等填好。', true);
+    loadBoard(false);
+  }
+  start();
+})();
+</script>
+</body>
+</html>

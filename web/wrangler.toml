@@ -1,0 +1,9 @@
+name = "x-assistant"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+workers_dev = true
+
+# 机密（在 Cloudflare 后台「设置 → 变量和机密」里填，不要写在这个文件里）：
+#   ACCESS_PASSWORD   打开网页时要输入的访问密码（至少 6 位）
+#   DEEPSEEK_API_KEY  DeepSeek 的 Key，用来写帖子
+#   TYPESAFE_API_KEY  可选：TypeSafe Jev 的 Key，用来给选题打分；不填就用 DeepSeek 打分

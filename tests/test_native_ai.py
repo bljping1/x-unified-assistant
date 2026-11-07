@@ -125,8 +125,18 @@ class NativeTests(unittest.TestCase):
         for bad in ['--config=bad', 'model;touch /tmp/no', '$(whoami)', 'x\ny']:
             with self.assertRaises(host.SuiteError):
                 host.codex_argv('/fixed/codex', bad, help_text, features, version)
+        # 新版 codex 删掉/改名的开关不再让整体不可用：有哪个关哪个。
+        argv = host.codex_argv('/fixed/codex', 'model', help_text, features.replace('hooks stable true', ''), version)
+        self.assertNotIn('hooks', argv); self.assertEqual(argv[argv.index('shell_tool') - 1], '--disable')
+        self.assertIn('model_reasoning_effort="low"', argv)
+        # 版本太旧或缺核心参数仍然拒绝。
         with self.assertRaisesRegex(host.SuiteError, 'CLI_CAPABILITY_UNSUPPORTED'):
-            host.codex_argv('/fixed/codex', 'model', help_text, features.replace('hooks stable true', ''), version)
+            host.codex_argv('/fixed/codex', 'model', help_text, features, 'codex-cli 0.157.9')
+        with self.assertRaisesRegex(host.SuiteError, 'CLI_CAPABILITY_UNSUPPORTED'):
+            host.codex_argv('/fixed/codex', 'model', help_text.replace('--ephemeral', ''), features, version)
+        # default = 用 CLI 自己的默认模型（不传 --model）。
+        self.assertNotIn('--model', host.codex_argv('/fixed/codex', 'default', help_text, features, version))
+        self.assertEqual(argv[argv.index('--model') + 1], 'model')
 
     def test_cli_input_only_over_stdin_and_no_provider_fallback(self):
         help_text, features, version = self.codex_capabilities(); seen = []
@@ -144,6 +154,49 @@ class NativeTests(unittest.TestCase):
         with patch.object(host, 'cli_executable', side_effect=host.SuiteError('CLI_NOT_FOUND')), self.assertRaisesRegex(host.SuiteError, 'CLI_NOT_FOUND'):
             host.cli_call(settings, request(provider='codex'), '/isolated', capture)
 
+    def test_review_task_is_a_known_task_and_uses_medium_effort(self):
+        message = request(provider='claude'); message['task'] = 'x_review'
+        self.assertEqual(host.validate_request(message)['task'], 'x_review')
+        system, _ = host.prompts(message)
+        self.assertIn('只输出一个 JSON 对象', system); self.assertIn('"verdict" 只能是', system)
+        seen = []
+        def capture(argv, cwd, timeout=8, stdin=None):
+            seen.append(argv)
+            if '--version' in argv: return '2.1.300 (Claude Code)'
+            if '--help' in argv: return '--effort'
+            return json.dumps({'type': 'result', 'result': '{"verdict":"能发"}', 'is_error': False})
+        settings = {'schemaVersion': 1, 'cli': {'claude': {'enabled': True, 'model': 'sonnet'}}}
+        with patch.object(host, 'cli_executable', return_value='/fixed/claude'):
+            self.assertEqual(host.cli_call(settings, message, '/isolated', capture), '{"verdict":"能发"}')
+        self.assertEqual(seen[-1][seen[-1].index('--effort') + 1], 'medium')
+
+    def test_codex_warnings_are_not_failures(self):
+        lines = [{'type': 'thread.started', 'thread_id': 't'},
+                 {'type': 'item.completed', 'item': {'id': 'item_0', 'type': 'error', 'message': 'Under-development features enabled: skip_host_skill_discovery.'}},
+                 {'type': 'item.completed', 'item': {'id': 'item_1', 'type': 'error', 'message': 'Code Mode is unavailable because code-mode host is disabled.'}},
+                 {'type': 'turn.started'}, {'type': 'item.completed', 'item': {'id': 'item_2', 'type': 'reasoning', 'text': '...'}},
+                 {'type': 'item.completed', 'item': {'id': 'item_3', 'type': 'agent_message', 'text': '1. 好'}}, {'type': 'turn.completed'}]
+        raw = 'some banner\n' + '\n'.join(json.dumps(x) for x in lines)
+        self.assertEqual(host.parse_cli('codex', raw), '1. 好')
+        with self.assertRaisesRegex(host.SuiteError, 'CLI_FAILED'):
+            host.parse_cli('codex', json.dumps(lines[1]) + '\n' + json.dumps({'type': 'turn.failed', 'error': {'message': 'x'}}))
+        with self.assertRaisesRegex(host.SuiteError, 'CLI_FAILED'):
+            host.parse_cli('codex', json.dumps({'type': 'error', 'message': 'stream disconnected'}))
+        with self.assertRaisesRegex(host.SuiteError, 'CLI_TOOL_ACTIVITY'):
+            host.parse_cli('codex', raw + '\n' + json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'id'}}))
+
+    def test_codex_features_list_failure_still_runs_sandboxed(self):
+        help_text, features, version = self.codex_capabilities()
+        def capture(argv, cwd, timeout=8, stdin=None):
+            if '--version' in argv: return version
+            if '--help' in argv: return help_text
+            if 'features' in argv: raise host.SuiteError('CLI_FAILED')
+            assert '--sandbox' in argv and argv[argv.index('--sandbox') + 1] == 'read-only'
+            return json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '安全文本'}})
+        settings = {'schemaVersion': 1, 'cli': {'codex': {'enabled': True, 'model': 'default'}}}
+        with patch.object(host, 'cli_executable', return_value='/fixed/codex'):
+            self.assertEqual(host.cli_call(settings, request(provider='codex'), '/isolated', capture), '安全文本')
+
     def test_claude_flags_and_tool_output_refusal(self):
         flags = '--tools --disallowedTools --strict-mcp-config --mcp-config --setting-sources --settings --safe-mode --disable-slash-commands --no-chrome --no-session-persistence --output-format --system-prompt --permission-mode --max-turns'
         argv = host.claude_argv('/fixed/claude', 'claude-model', flags, '2.1.300 (Claude Code)', 'system')
@@ -152,6 +205,54 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(json.loads(argv[argv.index('--settings') + 1])['disableAllHooks'])
         self.assertNotIn('--dangerously-skip-permissions', argv)
         self.assertEqual(host.parse_cli('claude', json.dumps({'type': 'result', 'result': 'text', 'is_error': False})), 'text')
+        # 官方说明 --help 不列出全部参数：帮助文字里没有也照样构造，安全参数一个不少。
+        bare = host.claude_argv('/fixed/claude', 'sonnet', 'Usage: claude [options]', '2.1.300 (Claude Code)', 'system', effort='low')
+        for flag in ('--safe-mode', '--tools', '--disallowedTools', '--strict-mcp-config', '--no-session-persistence', '--max-turns'):
+            self.assertIn(flag, bare)
+        self.assertEqual(bare[bare.index('--model') + 1], 'sonnet'); self.assertNotIn('--effort', bare); self.assertEqual(bare[-2:], ['--system-prompt', 'system'])
+        with_effort = host.claude_argv('/fixed/claude', 'default', 'Usage: --effort <level>', '2.1.300 (Claude Code)', 'system', effort='low')
+        self.assertNotIn('--model', with_effort); self.assertEqual(with_effort[with_effort.index('--effort') + 1], 'low')
+        with self.assertRaisesRegex(host.SuiteError, 'CLI_CAPABILITY_UNSUPPORTED'):
+            host.claude_argv('/fixed/claude', 'sonnet', flags, '2.1.100 (Claude Code)', 'system')
+
+    def test_cli_candidates_find_app_bundled_and_installer_copies(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            def make(path):
+                path.parent.mkdir(parents=True, exist_ok=True); path.write_text('#!/bin/sh\n'); path.chmod(0o700); return str(path)
+            older = make(home / 'Library/Application Support/Claude/claude-code/2.1.250/claude')
+            newer = make(home / 'Library/Application Support/Claude/claude-code/2.1.300/claude')
+            mine = lambda: [c for c in host.cli_candidates('claude', home) if c.startswith(str(home))]  # 忽略测试机自己装的
+            self.assertEqual(mine(), [newer, older])
+            local = make(home / '.local/bin/claude')
+            self.assertEqual(mine()[0], local)
+            self.assertEqual(host.cli_executable('claude', newer), newer)
+            # 快捷方式按原路径运行，不换成指向的文件。
+            link = home / '.local/bin/codex'; link.symlink_to(newer)
+            self.assertEqual(host.cli_executable('codex', str(link)), str(link))
+            self.assertEqual(host.program_dirs(str(link)), (str(home / '.local/bin'), os.path.dirname(os.path.realpath(newer))))
+            # 记住的路径失效时回到自动查找。
+            with patch.object(host, 'cli_candidates', return_value=[local]):
+                self.assertEqual(host.cli_executable('claude', str(home / 'gone/claude')), local)
+        for bad in ('relative/claude', '/x/../etc/passwd', '/a\nb'):
+            self.assertFalse(host.path_valid(bad))
+        config = {'schemaVersion': 1, 'cli': {'claude': {'enabled': True, 'model': 'sonnet', 'path': '/Users/me/.local/bin/claude'}}}
+        self.assertEqual(host.validate_config(config), config)
+        with self.assertRaises(host.SuiteError):
+            host.validate_config({'schemaVersion': 1, 'cli': {'claude': {'enabled': True, 'model': 'sonnet', 'path': 'claude'}}})
+
+    def test_register_two_extension_copies(self):
+        target, launcher, manifest, script = register.registration(['a' * 32, 'b' * 32, 'a' * 32], 'chrome', '/tmp/home', python='/usr/bin/python3')
+        self.assertEqual(manifest['allowed_origins'], ['chrome-extension://' + 'a' * 32 + '/', 'chrome-extension://' + 'b' * 32 + '/'])
+        self.assertEqual(script.count('--allowed-origin'), 2); self.assertIn('/usr/bin/python3 -I', script)
+        with self.assertRaises(ValueError):
+            register.registration(['a' * 32, '*'], 'chrome')
+        both = ['--allowed-origin', 'chrome-extension://' + 'a' * 32 + '/', '--allowed-origin', 'chrome-extension://' + 'b' * 32 + '/']
+        result = subprocess.run([sys.executable, '-I', str(ROOT / 'native' / 'host.py'), *both, 'chrome-extension://' + 'c' * 32 + '/'], capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2); self.assertEqual(result.stdout, b'')
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, '-I', str(ROOT / 'native' / 'host.py'), '--config-dir', directory, *both, 'chrome-extension://' + 'b' * 32 + '/'], input=b'', capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0)
         with self.assertRaisesRegex(host.SuiteError, 'CLI_TOOL_ACTIVITY'):
             host.parse_cli('codex', json.dumps({'type': 'item.completed', 'item': {'type': 'command_execution', 'command': 'id'}}))
 

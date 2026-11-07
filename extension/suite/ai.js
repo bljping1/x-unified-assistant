@@ -1,8 +1,16 @@
 import {DEFAULT_STYLE} from './reply-style-default.js';
 export const AI_HOST = 'com.canghai.x_suite';
-export const AI_TASKS = Object.freeze(['summary', 'rewrite', 'reply', 'review', 'profile', 'qa', 'filter', 'x_reply', 'x_post']);
-// x.com 页面只能发起这一种任务（时间线「AI回复」），且只填草稿、不发帖。
-export const X_PAGE_TASK = 'x_reply', X_PAGE_MAX_INPUT = 6000;
+export const AI_TASKS = Object.freeze(['summary', 'rewrite', 'reply', 'review', 'profile', 'qa', 'filter', 'x_reply', 'x_post', 'x_review']);
+// x.com 页面只能发起这两种任务：「AI回复」写回复草稿、发帖框「审稿」。都只改输入框里的字，不发帖。
+export const X_PAGE_TASK = 'x_reply', X_PAGE_TASKS = Object.freeze(['x_reply', 'x_review']), X_PAGE_MAX_INPUT = 6000;
+// 「审稿」：只要一个 JSON，方便在发帖框旁边整理成结论、打分、问题和改好的一版。本机连接器（native/host.py）里有同一段要求。
+export const REVIEW_TASK = '审阅材料中的【待审稿子】：这是用户准备发在 X 上的内容（如果有【回复的原帖】，它是一条回复），帮用户在发布前把关，并对照用户的说话风格判断像不像本人写的。' +
+  '只输出一个 JSON 对象，不要代码块标记，不要任何其他文字。字段：' +
+  '"verdict" 只能是 "能发"、"改改再发"、"别发" 之一；"summary" 一句话总评，30 字以内；' +
+  '"scores" 为 {"style": 像不像用户本人, "hook": 开头抓不抓人, "engagement": 引发回复和转发的潜力, "risk": 风险，越高越危险}，都是 0 到 10 的整数；' +
+  '"issues" 最多 5 条，每条 {"level": "高" 或 "中" 或 "低", "text": 问题和改法，40 字以内}，没有问题就给空数组；' +
+  '"revised" 按建议改好的一版：保持用户口吻和原意，不新增事实、数据或经历，中文尽量不超过 140 字（原文更长时不超过原文），不需要改就原样给出。' +
+  '风险只看表达：事实不准或夸大、无法核实的说法、敏感或引战措辞、人身攻击、侵权、泄露隐私、违反 X 平台规则；不评判立场本身。拿不准的事实在 issues 里提示用户核实，不要自己下结论。';
 // 「一键直连」：后台直接调用 OpenAI 兼容接口，密钥只存本机扩展存储（不同步、不进备份）。
 export const DIRECT_KEY = 'x-suite:direct-ai:v1';
 export const DIRECT_PROVIDERS = Object.freeze({
@@ -15,9 +23,10 @@ const DIRECT_TASKS = Object.freeze({
   x_reply: '以用户本人的口吻，为材料中的 X 帖子写三条不同角度的回复草稿，供用户审阅后自行决定是否发布。要求：像用户随手回的，' +
     '大多一句话、不超过 60 字；与原帖语言一致；具体接住原帖的点；严格模仿下面给出的说话风格和例句的语气、长度、用词，但不要照抄例句内容；' +
     '不编造亲身经历、数据或事实，不冒充已经互动；不加引号、话题标签和解释。只输出三条，每条一行，分别以“1. ”“2. ”“3. ”开头。',
+  x_review: REVIEW_TASK,
   x_post: '以用户本人的口吻，围绕材料中的【热点】和【补充要点】写一条可以直接发在 X 上的帖子，供用户审阅后自行决定是否发布。按【写法】的要求组织内容，按【长度】控制篇幅；严格模仿用户的说话风格和例句的语气、用词，但不照抄例句。只基于材料里的事实，不编造数据、引语、亲身经历；材料没说清的不下结论。不加话题标签，不要标题，不要解释，只输出帖子正文。',
 });
-const STYLED_TASKS = new Set(['x_reply', 'x_post']);
+const STYLED_TASKS = new Set(['x_reply', 'x_post', 'x_review']);
 export const STYLE_KEY = 'x-suite:reply-style:v1', STYLE_MAX_GUIDE = 2000, STYLE_MAX_SAMPLES = 60;
 export function normalizeStyle(value) {
   const guide = typeof value?.guide === 'string' ? value.guide.trim().slice(0, STYLE_MAX_GUIDE) : DEFAULT_STYLE.guide;
@@ -40,7 +49,7 @@ export async function directRun(settings, task, input, fetcher = (...args) => fe
     response = await fetcher(DIRECT_PROVIDERS[settings.provider].baseURL + '/chat/completions', {
       method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(60000),
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.apiKey},
-      body: JSON.stringify({model: settings.model, stream: false, max_tokens: task === 'x_post' ? 1600 : 600, temperature: 0.9, messages: [
+      body: JSON.stringify({model: settings.model, stream: false, max_tokens: {x_post: 1600, x_review: 1500}[task] ?? 600, temperature: task === 'x_review' ? 0.3 : 0.9, messages: [
         {role: 'system', content: DIRECT_SYSTEM + '\n指定任务：' + DIRECT_TASKS[task] + (STYLED_TASKS.has(task) ? styleBlock(style) : '')},
         {role: 'user', content: JSON.stringify({source_text: input})}]}),
     });
@@ -54,6 +63,15 @@ export async function directRun(settings, task, input, fetcher = (...args) => fe
   return typeof text === 'string' && text.trim() ? {ok: true, result: text.slice(0, 20000), error: null, requestId: null} : failure('API_RESPONSE_INVALID');
 }
 export const AI_PROVIDERS = Object.freeze(['api', 'codex', 'claude']);
+// 「用哪个 AI」：AI回复 和 发帖助手 共用这一个选择。codex/claude = 本机已登录的 ChatGPT / Claude（经本机连接器，不用 Key）；direct = 一键直连 API。
+export const SOURCE_KEY = 'x-suite:ai-source:v1';
+export const AI_SOURCES = Object.freeze(['codex', 'claude', 'direct']);
+export function resolveSource(stored, direct, saved, task) {
+  const source = AI_SOURCES.includes(stored) ? stored : DIRECT_TASKS[task] && validDirect(direct) ? 'direct' : null;
+  if (source === 'direct' && !DIRECT_TASKS[task]) return AI_PROVIDERS.includes(saved?.provider) ? saved.provider : 'api';
+  // 什么都没选过：沿用「AI 工作台」里选的提供方；连那个也没有，就默认本机 ChatGPT（和切换框显示一致）。
+  return source ?? (AI_PROVIDERS.includes(saved?.provider) ? saved.provider : 'codex');
+}
 export const AI_SETTINGS_KEY = 'x-suite:ai-settings:v1';
 const TYPES = new Set(['X_SUITE_AI', 'X_SUITE_AI_CANCEL', 'X_SUITE_AI_STATUS', 'X_SUITE_AI_CONFIG_GET', 'X_SUITE_AI_CONFIG_SAVE']);
 const CONFIG_TYPES = new Set(['X_SUITE_AI_CONFIG_GET', 'X_SUITE_AI_CONFIG_SAVE']);
@@ -82,7 +100,7 @@ export function trustedXReplySender(api, sender) {
 
 function xPageRequestAllowed(message) {
   if (message?.type === 'X_SUITE_AI_CANCEL') return true;
-  return message?.type === 'X_SUITE_AI' && message.task === X_PAGE_TASK && message.provider === undefined &&
+  return message?.type === 'X_SUITE_AI' && X_PAGE_TASKS.includes(message.task) && message.provider === undefined &&
     typeof message.input === 'string' && message.input.length <= X_PAGE_MAX_INPUT;
 }
 
@@ -195,19 +213,17 @@ export function installAI(api = globalThis.chrome, {fetcher = (...args) => fetch
     // Reserve before storage awaits, so two tabs cannot race the admission check.
     active = {id: requestId, kind: 'run', owner: sender.url.split('#')[0], document: sender.documentId ?? null, sent: false, cancelled: false};
     try {
-      let input = message.input;
-      if (DIRECT_TASKS[message.task]) {
-        const stored = await api.storage.local.get([DIRECT_KEY, STYLE_KEY]), direct = stored[DIRECT_KEY], style = stored[STYLE_KEY];
-        if (validDirect(direct)) {
-          const result = await directRun(direct, message.task, message.input, fetcher, style);
+      let input = message.input, provider = message.provider;
+      if (!provider) {
+        const stored = await api.storage.local.get([SOURCE_KEY, DIRECT_KEY, STYLE_KEY, AI_SETTINGS_KEY]);
+        const source = resolveSource(stored[SOURCE_KEY], stored[DIRECT_KEY], stored[AI_SETTINGS_KEY], message.task);
+        if (source === 'direct') {
+          if (!validDirect(stored[DIRECT_KEY])) return failure('NOT_CONFIGURED', requestId);
+          const result = await directRun(stored[DIRECT_KEY], message.task, message.input, fetcher, stored[STYLE_KEY]);
           if (active?.id !== requestId || active.cancelled) return failure('CANCELLED', requestId);
           return {...result, requestId};
         }
-      }
-      let provider = message.provider;
-      if (!provider) {
-        const saved = (await api.storage.local.get(AI_SETTINGS_KEY))[AI_SETTINGS_KEY];
-        provider = AI_PROVIDERS.includes(saved?.provider) ? saved.provider : 'api';
+        provider = source;
       }
       if (active?.id !== requestId || active.cancelled) return failure('CANCELLED', requestId);
       if (STYLED_TASKS.has(message.task)) input = ('【我的风格】' + styleBlock((await api.storage.local.get(STYLE_KEY))[STYLE_KEY]) + (message.task === X_PAGE_TASK ? '\n\n【要回复的帖子】\n' : '\n\n') + input).slice(0, 80000);

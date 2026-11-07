@@ -57,3 +57,11 @@ test('x_reply prompt carries the saved style; custom style replaces defaults', a
   assert.equal(normalizeStyle({samples: Array(100).fill('x')}).samples.length, 60);
   assert.equal(styleBlock({guide: '', samples: []}), '');
 });
+
+test('审稿 over API direct asks for one JSON object, with low temperature and the user style', async () => {
+  const calls = [];
+  const r = await directRun(settings, 'x_review', '【待审稿子】\n测试', async (url, init) => { calls.push(JSON.parse(init.body)); return {ok: true, status: 200, json: async () => ({choices: [{message: {content: '{"verdict":"能发"}'}}]})}; }, {guide: '口语', samples: ['兄弟们😂']});
+  assert.equal(r.ok, true); assert.equal(calls[0].temperature, 0.3); assert.equal(calls[0].max_tokens, 1500);
+  assert.match(calls[0].messages[0].content, /只输出一个 JSON 对象/); assert.match(calls[0].messages[0].content, /"verdict" 只能是/);
+  assert.match(calls[0].messages[0].content, /兄弟们😂/);
+});

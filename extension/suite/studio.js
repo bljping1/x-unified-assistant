@@ -1,3 +1,4 @@
+import {mountSourcePicker, explainAI} from './ai-source.js';
 // 发帖助手：从国内热点（微博/知乎/百度/抖音）和 X 中文榜挑选题，按「写法」用 AI 写成帖子，
 // 并始终带上「我的风格」。只生成草稿：复制、去 X 发帖页或转卡片都由用户自己完成，绝不自动发布。
 export const STUDIO_STYLES = Object.freeze([
@@ -96,6 +97,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   const output = make('textarea', 'studio-output'); output.placeholder = '生成的帖子会出现在这里，可以直接改。'; output.maxLength = 25000;
   const linkLabel = make('label', 'muted'), linkBox = make('input'); linkBox.type = 'checkbox'; linkBox.checked = true; linkLabel.style.display = 'inline-flex'; linkLabel.style.gap = '4px'; linkLabel.style.alignItems = 'center';
   linkLabel.append(linkBox, doc.createTextNode('附上原文链接')); genRow.append(linkLabel);
+  const picker = mountSourcePicker(genRow, { api, onChange: id => say(`已切换，下次生成用「${picker.select.selectedOptions[0]?.textContent || id}」。`) });
   const actions = make('div', 'studio-row'), copy = make('button', 'studio-small', '复制'), post = make('button', 'studio-small primary', '去 X 发布'), save = make('button', 'studio-small', '存草稿'), card = make('button', 'studio-small', '做成卡片'), count = make('span', 'studio-count');
   for (const b of [copy, post, save, card]) b.type = 'button';
   post.title = '打开 X 发帖页并带上这段文字，由你自己点发布';
@@ -185,13 +187,13 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   async function run() {
     if (busy) return;
     if (!topic && !notes.value.trim()) { say('先在右边选一条热点，或者写几句补充要点。', true); return; }
-    busy = true; requestId = 'st-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24); say('正在生成…'); paint();
+    busy = true; requestId = 'st-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24); say('正在生成…' + (picker.select.value === 'direct' ? '' : '（本机 AI 每次要启动一下，约 10–60 秒）')); paint();
     let r;
     try { r = await send({ type: 'X_SUITE_AI', task: 'x_post', input: studioInput({ style, length, topic, notes: notes.value }), requestId }); }
     catch { r = { ok: false, error: '扩展后台没响应，请刷新页面' }; }
     busy = false; requestId = null; if (disposed) return;
     if (r?.ok) { output.value = withLink(cleanPost(r.result), topic?.url, linkBox.checked); say('生成好了，可以直接改；满意就「去 X 发布」或「复制」。'); }
-    else say(ERRORS[r?.error] || '生成失败：' + (r?.error || '未知错误'), r?.error !== 'CANCELLED');
+    else say(ERRORS[r?.error] && !['NOT_CONFIGURED', 'NATIVE_UNAVAILABLE'].includes(r?.error) ? ERRORS[r.error] : explainAI(r?.error), r?.error !== 'CANCELLED');
     paint();
   }
   generate.onclick = () => void run();
@@ -211,5 +213,5 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     location.hash = 'creator';
   };
   paint(); void load(); void paintDrafts();
-  return { dispose() { disposed = true; if (requestId) void send({ type: 'X_SUITE_AI_CANCEL', requestId }).catch(() => {}); } };
+  return { dispose() { disposed = true; picker.dispose(); if (requestId) void send({ type: 'X_SUITE_AI_CANCEL', requestId }).catch(() => {}); } };
 }

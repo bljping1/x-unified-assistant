@@ -1,17 +1,74 @@
-import {DIRECT_KEY, DIRECT_PROVIDERS, validDirect, STYLE_KEY, normalizeStyle, STYLE_MAX_SAMPLES} from './ai.js';
+import {DIRECT_KEY, DIRECT_PROVIDERS, validDirect, STYLE_KEY, normalizeStyle, STYLE_MAX_SAMPLES, SOURCE_KEY, AI_SOURCES} from './ai.js';
 import {DEFAULT_STYLE} from './reply-style-default.js';
-const ERRORS = {
-  API_KEY_INVALID: '密钥无效或没有权限，请核对后重新保存。', API_BALANCE: '账户余额不足，请到服务商后台充值。',
-  API_RATE_LIMIT: '请求太频繁，稍等一会儿再试。', API_MODEL_INVALID: '模型名不对，换回默认模型试试。',
-  API_NETWORK_ERROR: '连不上接口：ChatGPT 在国内需要开代理；DeepSeek 一般可直连。', TIMEOUT: '请求超时，再试一次。',
-  API_HTTP_ERROR: '接口返回错误，稍后再试。', API_RESPONSE_INVALID: '接口返回内容异常。', BUSY: '已有 AI 请求在进行，稍后再试。',
-};
+import {SOURCE_LABELS, SOURCE_HINTS, currentSource, explainAI} from './ai-source.js';
+const TEST_INPUT = '原帖作者：@example\n原帖内容：\n今天第一次用 AI 帮我写回复，感觉挺方便的。';
+
+// 「用哪个 AI」：本机 ChatGPT / 本机 Claude / API 直连。AI回复 和 发帖助手 都按这里的选择（它们里面也能随时切换）。
+function mountSourceChooser(container, api, make) {
+  const box = make('section', '', {className: 'ai-source'});
+  Object.assign(box.style, {border: '2px solid #1d9bf0', borderRadius: '12px', padding: '12px 14px', margin: '12px 0', background: '#1d9bf014'});
+  const title = make('div', '用哪个 AI 写回复和帖子'); Object.assign(title.style, {fontWeight: '800', fontSize: '16px', marginBottom: '8px'});
+  const list = make('div'); Object.assign(list.style, {display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '8px'});
+  const radios = {}, notes = {};
+  for (const id of AI_SOURCES) {
+    const card = make('label'); Object.assign(card.style, {display: 'flex', gap: '8px', alignItems: 'flex-start', border: '1px solid #8884', borderRadius: '10px', padding: '8px 10px', cursor: 'pointer', minWidth: '0'});
+    const radio = make('input', '', {type: 'radio', name: 'x-suite-ai-source', value: id});
+    Object.assign(radio.style, {width: 'auto', flex: '0 0 auto', margin: '3px 0 0'});
+    const text = make('span'); Object.assign(text.style, {minWidth: '0', flex: '1 1 auto', textAlign: 'left'});
+    const name = make('strong', SOURCE_LABELS[id]), hint = make('small', SOURCE_HINTS[id]), note = make('small', '');
+    for (const n of [hint, note]) Object.assign(n.style, {display: 'block', opacity: n === hint ? '.7' : '1', overflowWrap: 'anywhere'});
+    text.append(name, hint, note); card.append(radio, text); list.append(card);
+    radios[id] = radio; notes[id] = note;
+    radio.addEventListener('change', async () => { if (radio.checked) { await api.storage.local.set({[SOURCE_KEY]: id}); status.textContent = `已切换到「${SOURCE_LABELS[id]}」。`; } });
+  }
+  const row = make('div'); Object.assign(row.style, {display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginTop: '10px'});
+  const test = make('button', '测试当前 AI', {type: 'button', className: 'btn'}), recheck = make('button', '重新检查', {type: 'button'});
+  const status = make('p', '', {role: 'status'}); status.style.margin = '8px 0 0';
+  row.append(test, recheck);
+  const help = make('p', '本机 ChatGPT / Claude 用你电脑上已经登录的账号，不用填 Key、不额外花 API 的钱。第一次用前，双击 X统一助手 文件夹里的「连接本机AI.command」，它会自动接好并各试一次。');
+  Object.assign(help.style, {fontSize: '13px', opacity: '.8', margin: '8px 0 0'});
+  box.append(title, list, row, status, help); container.append(box);
+  // 面板可能先建好再插进页面：插进去过、后来又被移走，才算已关闭。
+  let seen = false; const alive = () => box.isConnected ? (seen = true) : !seen;
+  async function refresh() {
+    if (!alive()) return;
+    try {
+      radios[await currentSource(api)].checked = true;
+      const direct = (await api.storage.local.get(DIRECT_KEY))[DIRECT_KEY];
+      notes.direct.textContent = validDirect(direct) ? '✓ 已填：' + DIRECT_PROVIDERS[direct.provider].label + ' · ' + direct.model : '还没填 Key（在下面「API 直连设置」里填）';
+    } catch { /* storage unavailable */ }
+    let st = null; try { st = await api.runtime.sendMessage({type: 'X_SUITE_AI_STATUS'}); } catch { st = null; }
+    for (const id of ['codex', 'claude']) {
+      const p = st?.ok ? st.result?.providers?.[id] : null;
+      notes[id].textContent = p?.ready ? '✓ 已接好（实际能不能生成，点「测试当前 AI」）' : '✗ ' + explainAI(st?.ok ? (p?.error || 'CLI_DISABLED') : 'NATIVE_UNAVAILABLE');
+      notes[id].style.color = p?.ready ? '#00a35c' : '#d4380d';
+    }
+  }
+  test.addEventListener('click', async () => {
+    test.disabled = true;
+    const source = await currentSource(api).catch(() => 'codex');
+    status.textContent = `正在用「${SOURCE_LABELS[source]}」测试…` + (source === 'direct' ? '' : '（本机 AI 每次会启动一下，约 10–60 秒）');
+    try {
+      const r = await api.runtime.sendMessage({type: 'X_SUITE_AI', task: 'x_reply', input: TEST_INPUT});
+      status.textContent = r?.ok ? `「${SOURCE_LABELS[source]}」能用。示例回复：` + String(r.result).split('\n')[0].slice(0, 80) : `「${SOURCE_LABELS[source]}」测试失败：` + explainAI(r?.error);
+    } catch { status.textContent = '测试失败：扩展后台没响应，请重新加载扩展。'; }
+    finally { test.disabled = false; }
+  });
+  recheck.addEventListener('click', () => { status.textContent = ''; void refresh(); });
+  const listener = (changes, area) => {
+    if (!alive()) { api.storage.onChanged?.removeListener(listener); return; }
+    if (area === 'local' && (changes[SOURCE_KEY] || changes[DIRECT_KEY])) void refresh();
+  };
+  api.storage.onChanged?.addListener(listener);
+  void refresh();
+}
 // 一键直连：只在扩展自己的设置页填写密钥；不回显已保存的密钥。
 export function mountDirect(container, {api = globalThis.chrome} = {}) {
   const doc = container.ownerDocument, make = (tag, text = '', props = {}) => Object.assign(doc.createElement(tag), {textContent: text}, props);
-  const box = make('details', '', {open: true, className: 'ai-direct'});
+  mountSourceChooser(container, api, make);
+  const box = make('details', '', {open: false, className: 'ai-direct'});
   Object.assign(box.style, {border: '1px solid #1d9bf055', borderRadius: '12px', padding: '10px 14px', margin: '12px 0', background: '#1d9bf00d'});
-  box.append(make('summary', '一键直连（推荐）：DeepSeek / ChatGPT —— 时间线「AI回复」用它'));
+  box.append(make('summary', 'API 直连设置：DeepSeek / ChatGPT API Key（上面选「API 直连」时用）'));
   const grid = make('div'); Object.assign(grid.style, {display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '10px', margin: '10px 0'});
   const field = (name, control) => { const l = make('label', name); Object.assign(l.style, {display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '0'}); control.setAttribute('aria-label', name); control.style.width = '100%'; control.style.boxSizing = 'border-box'; l.append(control); return l; };
   const provider = make('select');
@@ -29,7 +86,7 @@ export function mountDirect(container, {api = globalThis.chrome} = {}) {
   const defaults = () => { if (!model.value || Object.values(DIRECT_PROVIDERS).some(p => p.model === model.value)) model.value = DIRECT_PROVIDERS[provider.value].model; };
   provider.addEventListener('change', defaults);
   function paint(text) {
-    status.textContent = text ?? (validDirect(saved) ? `已启用：${DIRECT_PROVIDERS[saved.provider].label} · ${saved.model} · 密钥已保存（不显示）` : '未启用：填好 API Key 点保存，时间线「AI回复」就会用它。');
+    status.textContent = text ?? (validDirect(saved) ? `已保存：${DIRECT_PROVIDERS[saved.provider].label} · ${saved.model} · 密钥已保存（不显示）` : '未填：粘贴 API Key 点保存（保存后会自动切到「API 直连」）。');
     clear.disabled = !saved; test.disabled = !validDirect(saved);
     key.placeholder = validDirect(saved) ? '已保存；留空表示不更换' : '粘贴 API Key（sk-…）';
   }
@@ -42,14 +99,15 @@ export function mountDirect(container, {api = globalThis.chrome} = {}) {
     const next = {provider: provider.value, model: model.value.trim() || DIRECT_PROVIDERS[provider.value].model,
       apiKey: key.value.trim() || (saved?.provider === provider.value ? saved.apiKey : '')};
     if (!validDirect(next)) { paint(next.apiKey ? '密钥或模型格式不对，请检查。' : '请先粘贴 API Key。'); return; }
-    await api.storage.local.set({[DIRECT_KEY]: next}); saved = next; key.value = ''; paint('已保存。点「测试生成」确认能用。');
+    await api.storage.local.set({[DIRECT_KEY]: next, [SOURCE_KEY]: 'direct'}); saved = next; key.value = ''; paint('已保存，并切换到「API 直连」。点「测试生成」确认能用。');
   });
   clear.addEventListener('click', async () => { await api.storage.local.remove(DIRECT_KEY); saved = null; key.value = ''; paint('已删除密钥，一键直连已关闭。'); });
   test.addEventListener('click', async () => {
     test.disabled = true; paint('正在测试…');
     try {
-      const r = await api.runtime.sendMessage({type: 'X_SUITE_AI', task: 'x_reply', input: '原帖作者：@example\n原帖内容：\n今天第一次用 AI 帮我写回复，感觉挺方便的。'});
-      paint(r?.ok ? '测试成功，示例回复：' + String(r.result).split('\n')[0].slice(0, 80) : '测试失败：' + (ERRORS[r?.error] || r?.error || '未知错误'));
+      await api.storage.local.set({[SOURCE_KEY]: 'direct'});
+      const r = await api.runtime.sendMessage({type: 'X_SUITE_AI', task: 'x_reply', input: TEST_INPUT});
+      paint(r?.ok ? '测试成功，示例回复：' + String(r.result).split('\n')[0].slice(0, 80) : '测试失败：' + explainAI(r?.error));
     } catch { paint('测试失败：扩展后台没响应，请重新加载扩展。'); }
     finally { test.disabled = !validDirect(saved); }
   });

@@ -8,3 +8,4 @@ __pycache__/
 .DS_Store
 node_modules/
 test-results/
+本机AI检测结果.txt
