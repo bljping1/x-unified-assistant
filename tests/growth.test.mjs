@@ -212,3 +212,61 @@ test('爆文只给助手主页面读；收集时读监控名单', async () => {
   const bad = await call(api, { type: 'X_SUITE_GROWTH_VIRAL', filters: { sort: 'evil' } }, { id: 'ext', url: 'chrome-extension://ext/suite/index.html#viral' });
   assert.equal(bad.ok, false);
 });
+
+// —— 粉丝体检 ——
+const fan = (id, h, { followers = 3, following = 2000, posts = 0, created = NOW - 10 * DAY, avatar = 'https://abs.twimg.com/sticky/default_profile_images/default_profile_normal.png', bio = '', blue = false, followsMe = true, interstitial } = {}) => ({
+  __typename: 'User', rest_id: id, is_blue_verified: blue, core: { screen_name: h, name: h, created_at: new Date(created).toUTCString() }, avatar: { image_url: avatar }, profile_bio: { description: bio },
+  relationship_perspectives: { following: false, followed_by: followsMe }, legacy: { followers_count: followers, friends_count: following, statuses_count: posts, favourites_count: 0, ...(interstitial ? { profile_interstitial_type: interstitial } : {}) } });
+const followersPage = (...users) => ({ data: { user: { result: { timeline: { timeline: { instructions: [{ type: 'TimelineAddEntries', entries: users.map(u => ({ content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineUser', user_results: { result: u } } } })) }] } } } } } });
+
+test('粉丝资料：粉丝列表里的公开资料（关注数、帖子数、注册时间、默认头像、简介、是否关注我）都记下，下次没带的字段沿用', () => {
+  const s = G.emptyState();
+  const b = G.extract(followersPage(fan('11', 'zombie12345678'), fan('12', 'RealPerson', { followers: 800, following: 300, posts: 2400, created: NOW - 900 * DAY, avatar: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg', bio: '写代码的', blue: true })));
+  const z = b.users.find(u => u.id === '11');
+  assert.deepEqual({ ...z, created: !!z.created }, { id: '11', handle: 'zombie12345678', name: 'zombie12345678', followers: 3, following: 2000, posts: 0, likes: 0, created: true, defaultAvatar: true, bio: false, blue: false, followsMe: true });
+  G.apply(s, 'me', JSON.parse(JSON.stringify(b)), NOW);
+  const u = s.accounts.me.users['11'];
+  assert.deepEqual([u.fg, u.pc, u.da, u.bi, u.fb, u.fbAt], [2000, 0, true, false, true, NOW]);
+  G.apply(s, 'me', { posts: [], users: [{ id: '11', handle: 'zombie12345678', name: '', followers: 4 }] }, NOW + 1000);
+  assert.deepEqual([s.accounts.me.users['11'].followers, s.accounts.me.users['11'].pc, s.accounts.me.users['11'].fb, s.accounts.me.users['11'].fbAt], [4, 0, true, NOW]);
+  assert.throws(() => G.validate({ posts: [], users: [{ id: '1', handle: 'a', followers: 1, followsMe: 'yes' }] }));
+  assert.throws(() => G.validate({ posts: [], users: [{ id: '1', handle: 'a', followers: 1, posts: -1 }] }));
+});
+
+test('僵尸分：默认头像、零帖子、刚注册、疯狂关注、数字用户名会加分；蓝 V、老号、粉丝多会减分', () => {
+  const z = G.zombieScore({ handle: 'zombie12345678', followers: 1, fg: 2500, pc: 0, ca: NOW - 5 * DAY, da: true, bi: false }, NOW);
+  assert.equal(z.level, 'zombie'); assert.equal(z.score, 100);
+  assert.deepEqual(z.reasons, ['默认头像', '没有简介', '一条帖子都没发过', '粉丝只有 1 个', '关注了 2500 人、粉丝却只有 1', '注册不到 30 天', '用户名结尾一长串数字（像系统默认生成的）']);
+  const low = G.zombieScore({ handle: 'quiet_guy', followers: 6, fg: 120, pc: 3, ca: NOW - 400 * DAY, da: false, bi: false }, NOW);
+  assert.deepEqual([low.level, low.score], ['low', 36]);
+  const real = G.zombieScore({ handle: 'writer', followers: 900, fg: 300, pc: 3000, ca: NOW - 1000 * DAY, da: false, bi: true, bv: true }, NOW);
+  assert.deepEqual([real.level, real.score, real.reasons], ['ok', 0, []]);
+  assert.equal(G.zombieScore({ handle: 'x', followers: 50, rs: true }, NOW).reasons[0], 'X 标记为受限或可疑账号');
+});
+
+test('粉丝体检：只算关注我的人，分档计数、筛选、排序；后台只给助手主页面读', async () => {
+  const s = G.emptyState();
+  G.apply(s, 'me', G.extract(page(user('9', 'me', 300))), NOW);
+  G.apply(s, 'me', G.extract(followersPage(fan('11', 'zombie12345678'), fan('12', 'writer', { followers: 900, following: 300, posts: 3000, created: NOW - 1000 * DAY, avatar: 'https://pbs.twimg.com/a.jpg', bio: 'hi', blue: true }),
+    fan('13', 'quiet_guy', { followers: 6, following: 120, posts: 3, created: NOW - 400 * DAY, avatar: 'https://pbs.twimg.com/b.jpg' }), fan('14', 'notafan', { followsMe: false }))), NOW);
+  const all = G.fans(s, { viewer: 'me', level: 'all' }, NOW);
+  assert.deepEqual([all.total, all.counts, all.myFollowers, all.withPosts], [3, { zombie: 1, low: 1, ok: 1 }, 300, 3]);
+  assert.deepEqual(all.rows.map(r => r.handle), ['zombie12345678', 'quiet_guy', 'writer']);
+  assert.equal(all.rows[0].url, 'https://x.com/zombie12345678');
+  assert.deepEqual(G.fans(s, { viewer: 'me' }, NOW).rows.map(r => r.handle), ['zombie12345678']);
+  assert.deepEqual(G.fans(s, { viewer: 'me', level: 'low' }, NOW).rows.map(r => r.handle), ['quiet_guy']);
+  assert.throws(() => G.fans(s, { level: 'evil' }, NOW));
+  const api = fakeApi(); installGrowth(api, { now: () => NOW }); api.store[GROWTH_KEY] = s;
+  const x = { id: 'ext', frameId: 0, url: 'https://x.com/home', tab: { id: 1, url: 'https://x.com/home' } };
+  assert.equal((await call(api, { type: 'X_SUITE_GROWTH_FANS', level: 'all' }, x)).ok, false);
+  const r = await call(api, { type: 'X_SUITE_GROWTH_FANS', level: 'all', viewer: 'me' }, { id: 'ext', url: 'chrome-extension://ext/suite/index.html#fans' });
+  assert.equal(r.ok, true); assert.equal(r.fans.total, 3);
+});
+
+test('账号太多要清理时，关注我的人最后才删', () => {
+  const s = G.emptyState(), a = G.apply(s, 'me', { posts: [], users: [] }, NOW);
+  for (let i = 0; i < G.LIMITS.people + 50; i++) a.users[String(1000 + i)] = { handle: 'u' + i, name: '', followers: 1, seen: NOW - i, snaps: [], ...(i >= G.LIMITS.people ? { fb: true } : {}) };
+  G.apply(s, 'me', { posts: [], users: [] }, NOW);
+  const left = Object.values(s.accounts.me.users);
+  assert.equal(left.length, G.LIMITS.people - 1); assert.equal(left.filter(u => u.fb).length, 50);
+});

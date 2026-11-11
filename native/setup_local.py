@@ -16,6 +16,7 @@ import tempfile
 import time
 import uuid
 import hashlib
+import struct
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -154,23 +155,83 @@ def unpacked_id(path):
     return ''.join(chr(ord('a') + int(c, 16)) for c in digest)
 
 
+def is_our_extension(path):
+    # 「加载已解压的扩展程序」记下的文件夹：看文件夹名，或者看里面 manifest.json 的名字是不是「X 统一助手」。
+    if 'X统一助手' in path or 'x-unified-assistant' in path.lower():
+        return True
+    try:
+        return json.loads((Path(path) / 'manifest.json').read_text('utf-8')).get('name') == 'X 统一助手'
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def extension_ids():
     found = {}
     base = Path.home() / 'Library' / 'Application Support' / 'Google' / 'Chrome'
+    readable = 0
     for prefs in list(base.glob('*/Secure Preferences')) + list(base.glob('*/Preferences')):
         try:
             settings = json.loads(prefs.read_text('utf-8')).get('extensions', {}).get('settings', {})
+            readable += 1
         except (OSError, ValueError):
             continue
         for ext_id, info in settings.items():
             path = info.get('path') if isinstance(info, dict) else None
-            if re.fullmatch(r'[a-p]{32}', ext_id) and isinstance(path, str) and 'X统一助手' in path:
+            if re.fullmatch(r'[a-p]{32}', ext_id) and isinstance(path, str) and path.startswith('/') and is_our_extension(path):
                 found[ext_id] = f'Chrome 里已加载：{path}（{prefs.parent.name}）'
+    if not found:
+        say(f'  （读了 {readable} 个 Chrome 设置文件，没认出已加载的 X 统一助手，按文件夹推算扩展 ID）')
     sibling = ROOT.parent / (ROOT.name[:-2] if ROOT.name.endswith(' 2') else ROOT.name + ' 2')
     for folder in (ROOT, sibling):
         if (folder / 'extension' / 'manifest.json').is_file():
             found.setdefault(unpacked_id(folder / 'extension'), f'按文件夹推算：{folder / "extension"}')
     return found
+
+
+def simulate_chrome(target):
+    """像 Chrome 那样启动连接器：运行注册文件里写的启动脚本，带上扩展来源，发一条「状态」请求。"""
+    try:
+        manifest = json.loads(Path(target).read_text('utf-8'))
+        launcher, origins = manifest['path'], manifest['allowed_origins']
+    except (OSError, ValueError, KeyError) as error:
+        say(f'  ✗ 读不了注册文件：{type(error).__name__}'); return False
+    say('  · 启动脚本：' + launcher)
+    try:
+        say('  · 脚本内容：' + Path(launcher).read_text('utf-8').strip().splitlines()[-1][:600])
+        mode = Path(launcher).stat().st_mode
+        try:
+            marks = subprocess.run(['/usr/bin/xattr', launcher], capture_output=True, text=True, timeout=10).stdout.split()
+            if 'com.apple.quarantine' in marks:
+                say('  ✗ 启动脚本带着隔离标记（com.apple.quarantine），Chrome 可能启动不了它')
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if not os.access(launcher, os.X_OK):
+            say(f'  ✗ 启动脚本不能执行（权限 {oct(mode & 0o777)}）')
+    except OSError as error:
+        say(f'  ✗ 读不了启动脚本：{type(error).__name__}')
+    good = False
+    for origin in origins:
+        frame = json.dumps({'op': 'status', 'requestId': 'setup-' + uuid.uuid4().hex[:16]}).encode('utf-8')
+        env = {'HOME': str(Path.home()), 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'USER': os.environ.get('USER', ''), 'TMPDIR': os.environ.get('TMPDIR', '/tmp')}
+        try:
+            done = subprocess.run([launcher, origin], input=struct.pack('<I', len(frame)) + frame, capture_output=True, timeout=30, env=env, cwd='/')
+        except (OSError, subprocess.SubprocessError) as error:
+            say(f'  ✗ {origin}：启动失败（{type(error).__name__}: {str(error)[:160]}）'); continue
+        reply = None
+        if len(done.stdout) >= 4:
+            size = struct.unpack('<I', done.stdout[:4])[0]
+            try:
+                reply = json.loads(done.stdout[4:4 + size].decode('utf-8'))
+            except (ValueError, UnicodeError):
+                reply = None
+        if isinstance(reply, dict) and reply.get('ok'):
+            providers = (reply.get('result') or {}).get('providers', {})
+            state = '，'.join(f"{NAMES.get(k, k)}{'就绪' if v.get('ready') else '未就绪(' + str(v.get('error')) + ')'}" for k, v in providers.items() if k in NAMES)
+            say(f'  ✓ {origin}：连接器正常回应（{state}）'); good = True
+        else:
+            tail = done.stderr.decode('utf-8', 'replace').strip().splitlines()[-3:]
+            say(f'  ✗ {origin}：退出码 {done.returncode}，回应 {reply!r:.200}' + ('，错误输出：' + ' | '.join(tail)[:500] if tail else ''))
+    return good
 
 
 def install_registration(ids):
@@ -187,6 +248,12 @@ def install_registration(ids):
     target.parent.mkdir(parents=True, exist_ok=True)
     register.atomic_write(launcher, script, 0o700)
     register.atomic_write(target, json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', 0o600)
+    # 从别的 App（例如 ChatGPT / Codex）里运行本脚本时，新文件可能被打上「来自网络」的隔离标记，Chrome 就启动不了连接器。
+    for path in (launcher, target):
+        try:
+            subprocess.run(['/usr/bin/xattr', '-d', 'com.apple.quarantine', str(path)], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
     return target
 
 
@@ -306,6 +373,8 @@ def main():
         say('  ✓ 已注册到 Chrome：' + str(target))
     except (ValueError, OSError) as error:
         say('  ✗ 注册失败：' + str(error)); write_log(); return 1
+    say('\n【模拟 Chrome 启动连接器】')
+    simulate_chrome(target)
 
     say('\n【保存设置】')
     try:

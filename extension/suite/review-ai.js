@@ -11,7 +11,8 @@
   const ERRORS = {
     NOT_CONFIGURED: '「API 直连」还没填 Key：在右上角换成本机 ChatGPT / Claude，或到「API 设置」填 Key',
     API_KEY_REQUIRED: '「API 直连」还没填 Key', AI_SETTINGS_UNAVAILABLE: '读取 AI 设置失败，刷新页面再试',
-    NATIVE_UNAVAILABLE: '本机连接器还没装好：' + LOCAL, CONFIG_UNSAFE: '本机 AI 设置有问题：' + LOCAL,
+    NATIVE_UNAVAILABLE: '本机连接器还没装好：' + LOCAL, NATIVE_NOT_FOUND: 'Chrome 里没找到本机连接器：' + LOCAL,
+    NATIVE_FORBIDDEN: '本机连接器没允许这个扩展连接：' + LOCAL + '（扩展 ID ' + chrome.runtime.id + '）', NATIVE_EXITED: '本机连接器一启动就退出了：' + LOCAL, CONFIG_UNSAFE: '本机 AI 设置有问题：' + LOCAL,
     CLI_NOT_FOUND: '这台 Mac 上没找到这个 AI：' + LOCAL, CLI_DISABLED: '本机 AI 还没启用：' + LOCAL,
     CLI_CAPABILITY_UNSUPPORTED: '本机 AI 版本太旧，更新后再' + LOCAL, CLI_FAILED: '本机 AI 运行出错（没登录 / 额度用完 / 网络不通）：' + LOCAL + ' 检查',
     CLI_TOOL_ACTIVITY: 'AI 想调用工具，已拦下，这次作废；再点一次', NATIVE_FAILED: '本机连接器出错，再点一次', NATIVE_PROTOCOL_ERROR: '本机连接器出错，再点一次',

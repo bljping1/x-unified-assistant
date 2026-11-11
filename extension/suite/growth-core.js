@@ -1,7 +1,7 @@
 /* 成长看板与圈内榜：只用 X 页面本来就加载的数据，在本机统计。不是全站数据。 */
 (() => {
   'use strict';
-  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 2000, snapshots: 45, bytes: 900000, text: 500, viral: 800, watch: 50 });
+  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 5000, snapshots: 45, bytes: 900000, text: 500, viral: 800, watch: 50 });
   // 别人的帖子达到其中一条才保存正文进「爆文库」；监控账号的原创不看数字全保存。
   const VIRAL_KEEP = Object.freeze({ views: 5000, likes: 50 });
   // 爆发指数 = 最后一次看到时的浏览量 ÷ 发出后的小时数。
@@ -24,12 +24,31 @@
   const meaningful = text => typeof text === 'string' && Array.from(text.replace(/https?:\/\/\S+|@[A-Za-z0-9_]{1,15}|\s+/g, '')).length >= 6;
   // 本地日历日序号（按本机时区）。
   const dayOf = t => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / DAY);
+  // 账号资料：除了粉丝数，再记几项公开资料给「粉丝体检」打僵尸分用（关注数、帖子数、注册时间、默认头像、有没有简介、是否关注了我）。
+  const bool = x => typeof x === 'boolean' ? x : undefined;
   function profile(u) {
     if (!plain(u)) return null;
     const uid = id(u.rest_id), h = handle(u.core?.screen_name || u.legacy?.screen_name);
     const followers = num(u.legacy?.followers_count ?? u.relationship_counts?.followers);
     if (!uid || !h || followers === null) return null;
-    return { id: uid, handle: h, name: label(u.core?.name || u.legacy?.name), followers };
+    const out = { id: uid, handle: h, name: label(u.core?.name || u.legacy?.name), followers };
+    const following = num(u.legacy?.friends_count ?? u.relationship_counts?.following), posts = num(u.legacy?.statuses_count), likes = num(u.legacy?.favourites_count);
+    const created = time(Date.parse(u.core?.created_at || u.legacy?.created_at || ''));
+    const avatarUrl = u.avatar?.image_url || u.legacy?.profile_image_url_https;
+    const bio = typeof u.profile_bio?.description === 'string' ? u.profile_bio.description : typeof u.legacy?.description === 'string' ? u.legacy.description : null;
+    const rel = plain(u.relationship_perspectives) ? u.relationship_perspectives : {};
+    const interstitial = u.legacy?.profile_interstitial_type ?? u.profile_interstitial_type;
+    if (following !== null) out.following = following;
+    if (posts !== null) out.posts = posts;
+    if (likes !== null) out.likes = likes;
+    if (created !== null) out.created = created;
+    if (typeof u.legacy?.default_profile_image === 'boolean') out.defaultAvatar = u.legacy.default_profile_image;
+    else if (typeof avatarUrl === 'string') out.defaultAvatar = /default_profile_images/.test(avatarUrl);
+    if (bio !== null) out.bio = bio.trim().length > 0;
+    if (bool(u.is_blue_verified) !== undefined) out.blue = u.is_blue_verified;
+    if (u.legacy?.suspended === true || u.suspended === true || ['fake_account', 'temporarily_restricted'].includes(interstitial)) out.restricted = true;
+    const followsMe = bool(rel.followed_by ?? u.legacy?.followed_by); if (followsMe !== undefined) out.followsMe = followsMe;
+    return out;
   }
   function extract(payload) {
     const posts = new Map(), users = new Map(), seen = new WeakSet(); let nodes = 0, truncated = false;
@@ -63,7 +82,11 @@
     if (!plain(batch) || !Array.isArray(batch.posts) || !Array.isArray(batch.users) || batch.posts.length > LIMITS.batch || batch.users.length > LIMITS.users || JSON.stringify(batch).length > LIMITS.bytes) throw Error('成长数据批次异常');
     const users = batch.users.map(u => {
       if (!id(u?.id) || !handle(u?.handle) || num(u?.followers) === null) throw Error('成长账号字段异常');
-      return { id: u.id, handle: handle(u.handle), name: label(u.name), followers: u.followers };
+      const out = { id: u.id, handle: handle(u.handle), name: label(u.name), followers: u.followers };
+      for (const k of ['following', 'posts', 'likes']) if (u[k] != null) { if (num(u[k]) === null) throw Error('成长账号字段异常'); out[k] = u[k]; }
+      if (u.created != null) { if (time(u.created) === null) throw Error('成长账号字段异常'); out.created = u.created; }
+      for (const k of ['defaultAvatar', 'bio', 'blue', 'restricted', 'followsMe']) if (u[k] != null) { if (typeof u[k] !== 'boolean') throw Error('成长账号字段异常'); out[k] = u[k]; }
+      return out;
     });
     const posts = batch.posts.map(p => {
       if (!id(p?.id) || !id(p?.authorId) || time(p?.t) === null || typeof p.reply !== 'boolean') throw Error('成长帖子字段异常');
@@ -96,7 +119,13 @@
       const last = snaps[snaps.length - 1];
       if (last && last[0] === today) last[1] = u.followers; else snaps.push([today, u.followers]);
       while (snaps.length > LIMITS.snapshots) snaps.shift();
-      a.users[u.id] = { handle: u.handle, name: u.name || old.name || '', followers: u.followers, seen: now, snaps };
+      const next = { handle: u.handle, name: u.name || old.name || '', followers: u.followers, seen: now, snaps };
+      // 粉丝体检用的资料：这次没带的字段沿用上次的值。fb = 是否关注了我，fbAt = 最近一次看到 TA 关注着我。
+      for (const [k, short] of [['following', 'fg'], ['posts', 'pc'], ['likes', 'lk'], ['created', 'ca'], ['defaultAvatar', 'da'], ['bio', 'bi'], ['blue', 'bv'], ['restricted', 'rs'], ['followsMe', 'fb']]) {
+        const v = u[k] ?? old[short]; if (v !== undefined) next[short] = v;
+      }
+      if (u.followsMe === true) next.fbAt = now; else if (old.fbAt && next.fb) next.fbAt = old.fbAt;
+      a.users[u.id] = next;
     }
     for (const p of clean.posts) {
       const old = a.posts[p.id], next = { a: p.authorId, t: p.t, r: p.reply ? 1 : 0, s: now };
@@ -125,7 +154,9 @@
     const texts = ids.filter(k => a.posts[k] && a.posts[k].x && a.posts[k].a !== a.meId);
     if (texts.length > LIMITS.viral) texts.sort((x, y) => a.posts[y].t - a.posts[x].t).slice(LIMITS.viral).forEach(k => { delete a.posts[k].x; delete a.posts[k].m; });
     const people = Object.keys(a.users);
-    if (people.length > LIMITS.people) people.filter(k => k !== a.meId).sort((x, y) => (a.users[y].seen || 0) - (a.users[x].seen || 0)).slice(LIMITS.people - 1).forEach(k => delete a.users[k]);
+    // 账号太多时先删最久没见过的；关注着我的人（粉丝体检要用）排在后面删。
+    const fan = k => a.users[k].fb === true ? 1 : 0;
+    if (people.length > LIMITS.people) people.filter(k => k !== a.meId).sort((x, y) => fan(y) - fan(x) || (a.users[y].seen || 0) - (a.users[x].seen || 0)).slice(LIMITS.people - 1).forEach(k => delete a.users[k]);
   }
   const engage = p => (p.l || 0) + (p.c || 0) + (p.rt || 0) + (p.q || 0);
   // 窗口内的粉丝变化：窗口开始前最后一次记录 → 最新值；没有更早记录时用窗口内最早记录（标记为部分）。
@@ -250,5 +281,45 @@
     out.matched = rows.length;
     return out;
   }
-  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, viral, watchList, VIRAL_KEEP, BURST, TIERS, BOARDS });
+  // 「粉丝体检」：给关注我的账号打僵尸分（0–100），越高越像僵尸号 / 机器号。只看公开资料，结果仅供参考。
+  const FAN_LEVELS = ['zombie', 'low', 'all'];
+  function zombieScore(u, now = Date.now()) {
+    let score = 0; const reasons = [];
+    const add = (n, text) => { score += n; reasons.push(text); };
+    if (u.rs === true) add(45, 'X 标记为受限或可疑账号');
+    if (u.da === true) add(25, '默认头像');
+    if (u.bi === false) add(10, '没有简介');
+    if (u.pc != null) { if (u.pc === 0) add(30, '一条帖子都没发过'); else if (u.pc <= 5) add(18, `只发过 ${u.pc} 条帖子`); }
+    if (u.followers <= 2) add(15, `粉丝只有 ${u.followers} 个`); else if (u.followers <= 10) add(8, `粉丝只有 ${u.followers} 个`);
+    if (u.fg != null) {
+      const ratio = u.fg / Math.max(1, u.followers);
+      if (u.fg >= 1000 && ratio >= 20) add(20, `关注了 ${u.fg} 人、粉丝却只有 ${u.followers}`); else if (u.fg >= 300 && ratio >= 10) add(10, `关注 ${u.fg}、粉丝 ${u.followers}，比例失衡`);
+    }
+    if (u.ca) { const days = (now - u.ca) / DAY; if (days < 30) add(15, '注册不到 30 天'); else if (days < 90) add(8, '注册不到 3 个月'); }
+    if (/\d{6,}$/.test(u.handle || '')) add(10, '用户名结尾一长串数字（像系统默认生成的）');
+    if (u.bv === true) score -= 20;
+    if ((u.pc ?? 0) >= 200) score -= 15;
+    if (u.followers >= 500) score -= 20;
+    score = Math.max(0, Math.min(100, score));
+    return { score, level: score >= 60 ? 'zombie' : score >= 35 ? 'low' : 'ok', reasons };
+  }
+  function fans(state, { viewer, level = 'zombie', sort = 'score', limit = 500 } = {}, now = Date.now()) {
+    if (!FAN_LEVELS.includes(level) || !['score', 'seen'].includes(sort) || !Number.isSafeInteger(limit) || limit < 1 || limit > 2000) throw Error('粉丝体检参数异常');
+    const { handle: h, account: a } = resolveAccount(state, viewer);
+    const out = { handle: h, myFollowers: null, total: 0, counts: { zombie: 0, low: 0, ok: 0 }, withPosts: 0, rows: [], matched: 0 };
+    if (!a) return out;
+    if (a.meId && a.users[a.meId]) out.myFollowers = a.users[a.meId].followers;
+    const rows = [];
+    for (const [uid, u] of Object.entries(a.users)) {
+      if (uid === a.meId || u.fb !== true) continue;
+      const z = zombieScore(u, now); out.total++; out.counts[z.level]++; if (u.pc != null) out.withPosts++;
+      if (level !== 'all' && z.level !== level) continue;
+      rows.push({ id: uid, handle: u.handle, name: u.name, followers: u.followers, following: u.fg ?? null, posts: u.pc ?? null, created: u.ca ?? null, blue: u.bv === true, defaultAvatar: u.da === true,
+        restricted: u.rs === true, seen: u.fbAt || u.seen || null, ...z, url: `https://x.com/${u.handle}` });
+    }
+    out.matched = rows.length;
+    out.rows = rows.sort(sort === 'seen' ? (x, y) => (y.seen || 0) - (x.seen || 0) : (x, y) => y.score - x.score || (y.seen || 0) - (x.seen || 0)).slice(0, limit);
+    return out;
+  }
+  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, viral, watchList, zombieScore, fans, VIRAL_KEEP, BURST, TIERS, BOARDS });
 })();

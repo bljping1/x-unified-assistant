@@ -3,6 +3,9 @@ import {mountDirect} from './direct-ai-ui.js';
 const labels = {summary: '摘要', rewrite: '改写', reply: '回复建议', review: '发布前审阅', profile: '资料分析', qa: '材料问答', filter: '筛选建议', x_reply: 'X 回复草稿', x_post: '热点发帖'};
 const errors = {
   NATIVE_UNAVAILABLE: '本机连接器未连接。请先按下方步骤注册，再点“检查连接”。',
+  NATIVE_NOT_FOUND: 'Chrome 里没找到本机连接器：双击「连接本机AI.command」注册，再点“检查连接”。',
+  NATIVE_FORBIDDEN: '本机连接器没允许这个扩展连接（扩展 ID 不在名单里）：双击「连接本机AI.command」重新登记。扩展 ID：' + (globalThis.chrome?.runtime?.id || '未知'),
+  NATIVE_EXITED: '本机连接器一启动就退出了：双击「连接本机AI.command」，看结果里「模拟 Chrome 启动连接器」那一段。',
   NOT_CONFIGURED: '尚未配置 API，请填写下方“API 配置”并保存。',
   API_KEY_REQUIRED: '首次配置或更改地址/协议后，需要重新填写 API 密钥。',
   INVALID_REQUEST: '配置字段不完整或格式异常，请重新检查表单。',
@@ -84,7 +87,7 @@ export function mountAI(root, {api = globalThis.chrome} = {}) {
   async function loadSettings() {
     try {
       const response = await send({type: 'X_SUITE_AI_CONFIG_GET'}); if (disposed) return;
-      if (!response?.ok) { configStatus.textContent = explain(response); installHelp.hidden = response?.error !== 'NATIVE_UNAVAILABLE'; settings.open = true; return; }
+      if (!response?.ok) { configStatus.textContent = explain(response); installHelp.hidden = !/^NATIVE_(UNAVAILABLE|NOT_FOUND|FORBIDDEN|EXITED)$/.test(response?.error || ''); settings.open = true; return; }
       applyMetadata(response.result); installHelp.hidden = true;
       configStatus.textContent = response.result.configured ? '已读取本机配置；密钥不回显。修改后请单独保存。' : '尚未配置 API，可直接填写并保存。';
     } catch { if (!disposed) { configStatus.textContent = errors.NATIVE_UNAVAILABLE; installHelp.hidden = false; settings.open = true; } }
@@ -96,7 +99,7 @@ export function mountAI(root, {api = globalThis.chrome} = {}) {
     saving = true; configStatus.textContent = '正在保存到本机连接器…'; paint();
     try {
       const response = await send({type: 'X_SUITE_AI_CONFIG_SAVE', config}); if (disposed) return;
-      if (!response?.ok) { configStatus.textContent = explain(response); installHelp.hidden = response?.error !== 'NATIVE_UNAVAILABLE'; return; }
+      if (!response?.ok) { configStatus.textContent = explain(response); installHelp.hidden = !/^NATIVE_(UNAVAILABLE|NOT_FOUND|FORBIDDEN|EXITED)$/.test(response?.error || ''); return; }
       configDirty = false; applyMetadata(response.result); installHelp.hidden = true;
       configStatus.textContent = 'API 配置已保存到本机（0600）；密钥已清空显示，未调用模型。';
       status.textContent = '自配 API 已保存，点击“生成”时才会调用模型。';
@@ -106,7 +109,7 @@ export function mountAI(root, {api = globalThis.chrome} = {}) {
   async function check() {
     try {
       const response = await send({type: 'X_SUITE_AI_STATUS'}); if (disposed) return;
-      if (!response?.ok) { status.textContent = explain(response); installHelp.hidden = response?.error !== 'NATIVE_UNAVAILABLE'; return; }
+      if (!response?.ok) { status.textContent = explain(response); installHelp.hidden = !/^NATIVE_(UNAVAILABLE|NOT_FOUND|FORBIDDEN|EXITED)$/.test(response?.error || ''); return; }
       const state = response.result?.providers?.[provider.value];
       status.textContent = state?.ready ? `${provider.options[provider.selectedIndex].text}已配置，真实调用将在点击生成后执行。` : explain({error: state?.error ?? 'NOT_CONFIGURED'});
     } catch { if (!disposed) { status.textContent = errors.NATIVE_UNAVAILABLE; installHelp.hidden = false; } }

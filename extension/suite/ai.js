@@ -156,6 +156,12 @@ export function validateAIMessage(message) {
   return message;
 }
 
+// Chrome 连接本机程序失败时的几种说法（英文界面）：没注册 / 扩展 ID 不在允许名单 / 程序一启动就退出。
+export function nativeErrorCode(message) {
+  const why = String(message || '');
+  return /not found/i.test(why) ? 'NATIVE_NOT_FOUND' : /forbidden/i.test(why) ? 'NATIVE_FORBIDDEN' : /exited/i.test(why) ? 'NATIVE_EXITED' : 'NATIVE_UNAVAILABLE';
+}
+
 export function installAI(api = globalThis.chrome, {fetcher = (...args) => fetch(...args)} = {}) {
   let port = null, disposed = false, active = null;
   const pending = new Map();
@@ -186,9 +192,8 @@ export function installAI(api = globalThis.chrome, {fetcher = (...args) => fetch
       }
     });
     current.onDisconnect.addListener(() => {
-      // Consume lastError without surfacing platform messages (paths and secrets may appear there).
-      void api.runtime.lastError;
-      if (current === port) disconnect('NATIVE_UNAVAILABLE');
+      // 只把 Chrome 的报错归成几类代码给页面看（原文里可能有路径），方便判断是没注册、没授权还是一启动就退出。
+      if (current === port) disconnect(nativeErrorCode(api.runtime.lastError?.message));
     });
     return current;
   }
