@@ -369,7 +369,7 @@ def main():
     if not paths['claude']:
         say('  装 Claude Code：打开「终端」，粘贴 curl -fsSL https://claude.ai/install.sh | bash 回车，装好后再双击本文件。')
     if any(results.values()):
-        say('  下一步：Chrome 打开 chrome://extensions，给「X 统一助手」点「重新加载」，再刷新 X 页面；在「AI回复」或「发帖助手」里选用哪个。')
+        say('  下一步：打开 X 统一助手的工作台，顶上出现「重新加载扩展」就点一下（没有的话到 chrome://extensions 点「重新加载」），再刷新 X 页面；在 AI回复、审稿、改写的面板里选用哪个。')
     write_log()
     return 0 if any(results.values()) else 1
 

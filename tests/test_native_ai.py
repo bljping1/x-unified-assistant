@@ -184,11 +184,13 @@ class NativeTests(unittest.TestCase):
         help_text, features, version = self.codex_capabilities()
         argv = host.codex_argv('/fixed/codex', 'default', help_text, features, version, allow_image=True)
         self.assertNotIn('image_generation', argv)
-        for flag in ('shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use'):
+        self.assertNotIn('code_mode_host', argv)  # 新版 Codex 生图要经过 code-mode host
+        for flag in ('shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use', 'code_mode'):
             self.assertEqual(argv[argv.index(flag) - 1], '--disable')
         self.assertEqual(argv[argv.index('--sandbox') + 1], 'read-only')
         plain = host.codex_argv('/fixed/codex', 'default', help_text, features, version)
         self.assertEqual(plain[plain.index('image_generation') - 1], '--disable')
+        self.assertEqual(plain[plain.index('code_mode_host') - 1], '--disable')
 
     def test_image_call_picks_up_the_new_codex_image_and_rejects_other_tools(self):
         help_text, features, version = self.codex_capabilities()

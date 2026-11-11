@@ -70,6 +70,9 @@ CODEX_REQUIRED = (
     'multi_agent', 'multi_agent_v2', 'image_generation', 'view_image', 'memories',
     'skill_search', 'workspace_dependencies', 'remote_plugin', 'in_app_browser',
 )
+# Codex 0.16x 起，自带的生图工具要经过 code-mode host 进程（codex-code-mode-host）才能调用；
+# 只有生图时放开它。让模型自己写代码运行的 code_mode 仍然关闭，输出里出现任何工具活动照样作废（parse_cli）。
+IMAGE_FLAGS = ('image_generation', 'code_mode_host')
 CODEX_OPTIONAL = (
     'code_mode', 'code_mode_only', 'code_mode_prewarm', 'code_mode_interrupt',
     'shell_snapshot', 'shell_snapshot_v2', 'shell_zsh_fork', 'unified_exec_tty',
@@ -578,8 +581,8 @@ def codex_argv(executable, model, help_text, features_text, version_text, allow_
     if model != 'default':
         argv += ['--model', model]
     for flag in (*CODEX_REQUIRED, *CODEX_OPTIONAL):
-        if allow_image and flag == 'image_generation':
-            continue  # 本机生图：只放开这一个工具，其余照样关闭
+        if allow_image and flag in IMAGE_FLAGS:
+            continue  # 本机生图：只放开生图工具和它要用的 code-mode host 进程，其余照样关闭
         if flag in features:
             argv += ['--disable', flag]
     if 'skip_host_skill_discovery' in features:
