@@ -1,7 +1,12 @@
 /* 成长看板与圈内榜：只用 X 页面本来就加载的数据，在本机统计。不是全站数据。 */
 (() => {
   'use strict';
-  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 2000, snapshots: 45, bytes: 900000, text: 500 });
+  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 2000, snapshots: 45, bytes: 900000, text: 500, viral: 800, watch: 50 });
+  // 别人的帖子达到其中一条才保存正文进「爆文库」；监控账号的原创不看数字全保存。
+  const VIRAL_KEEP = Object.freeze({ views: 5000, likes: 50 });
+  // 爆发指数 = 最后一次看到时的浏览量 ÷ 发出后的小时数。
+  const BURST = Object.freeze({ fast: 800, hot: 3000 });
+  const MEDIA = { photo: 'p', video: 'v' };
   const DAY = 86400000;
   const id = x => typeof x === 'string' && /^\d{1,25}$/.test(x) ? x : null;
   const handle = x => typeof x === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(x) ? x.toLowerCase() : null;
@@ -9,7 +14,7 @@
   const num = x => { const n = typeof x === 'string' && /^\d{1,15}$/.test(x) ? Number(x) : x; return Number.isSafeInteger(n) && n >= 0 ? n : null; };
   const label = x => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f​-‏‪-‮]/g, '').trim().slice(0, 50) : '';
   const time = x => Number.isSafeInteger(x) && x > 1104537600000 && x < 4102444800000 ? x : null;
-  // 帖子正文：去掉回复开头自动带的 @、结尾的图片/引用短链和控制字符。只有自己账号的帖子会被存下（见 apply）。
+  // 帖子正文：去掉回复开头自动带的 @、结尾的图片/引用短链和控制字符。自己的帖子、够得上爆文的别人的帖子才会存下（见 apply）。
   function cleanText(raw, reply) {
     let s = typeof raw === 'string' ? raw.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>') : '';
     if (reply) s = s.replace(/^(?:@[A-Za-z0-9_]{1,15}\s+)+/, '');
@@ -41,7 +46,11 @@
           const t = time(Date.parse(legacy.created_at));
           if (t !== null) {
             if (posts.size >= LIMITS.batch) truncated = true;
-            else posts.set(pid, { id: pid, authorId, t, reply: !!id(legacy.in_reply_to_status_id_str), text: cleanText(value.note_tweet?.note_tweet_results?.result?.text || legacy.full_text, !!id(legacy.in_reply_to_status_id_str)) || undefined, views: num(value.views?.count), likes: num(legacy.favorite_count), replies: num(legacy.reply_count), reposts: num(legacy.retweet_count), quotes: num(legacy.quote_count) });
+            else {
+              const media = (Array.isArray(legacy.extended_entities?.media) ? legacy.extended_entities.media : Array.isArray(legacy.entities?.media) ? legacy.entities.media : []).map(m => m?.type);
+              posts.set(pid, { id: pid, authorId, t, reply: !!id(legacy.in_reply_to_status_id_str), text: cleanText(value.note_tweet?.note_tweet_results?.result?.text || legacy.full_text, !!id(legacy.in_reply_to_status_id_str)) || undefined, views: num(value.views?.count), likes: num(legacy.favorite_count), replies: num(legacy.reply_count), reposts: num(legacy.retweet_count), quotes: num(legacy.quote_count),
+                media: media.some(x => x === 'video' || x === 'animated_gif') ? 'video' : media.includes('photo') ? 'photo' : undefined });
+            }
           }
         }
       }
@@ -64,12 +73,15 @@
         const text = cleanText(p.text, false); if (text) out.text = text;
       }
       for (const k of ['views', 'likes', 'replies', 'reposts', 'quotes']) { if (p[k] != null && num(p[k]) === null) throw Error('成长计数字段异常'); out[k] = p[k] == null ? null : p[k]; }
+      if (p.media != null) { if (!Object.hasOwn(MEDIA, p.media)) throw Error('成长媒体字段异常'); out.media = p.media; }
       return out;
     });
     return { posts, users, truncated: batch.truncated === true };
   }
   const emptyState = () => ({ version: 1, accounts: {} });
-  function apply(state, viewer, batch, now = Date.now()) {
+  // 监控名单：最多 50 个账号（小写，不带 @）。
+  const watchList = list => [...new Set((Array.isArray(list) ? list : []).map(handle).filter(Boolean))].slice(0, LIMITS.watch);
+  function apply(state, viewer, batch, now = Date.now(), { watch = [] } = {}) {
     const owner = handle(viewer); if (!owner) throw Error('等待识别当前账号');
     if (!plain(state) || state.version !== 1 || !plain(state.accounts)) throw Error('成长存储结构异常，已保留原数据');
     const clean = validate(batch);
@@ -77,7 +89,7 @@
       if (Object.keys(state.accounts).length >= LIMITS.accounts) throw Error('成长记录账号数已满');
       state.accounts[owner] = { meId: null, users: {}, posts: {}, firstObservedAt: now, updatedAt: now };
     }
-    const a = state.accounts[owner], today = dayOf(now);
+    const a = state.accounts[owner], today = dayOf(now), watched = new Set(watchList(watch));
     for (const u of clean.users) {
       if (u.handle === owner) a.meId = u.id;
       const old = a.users[u.id] || { snaps: [] }, snaps = Array.isArray(old.snaps) ? old.snaps : [];
@@ -88,10 +100,13 @@
     }
     for (const p of clean.posts) {
       const old = a.posts[p.id], next = { a: p.authorId, t: p.t, r: p.reply ? 1 : 0, s: now };
-      // 正文只为自己的帖子保存（用来按数据挑「我的风格」例句）；别人的帖子只记数字。
-      if (a.meId && p.authorId === a.meId) { const x = p.text || old?.x; if (x) next.x = x; }
       for (const [k, short] of [['views', 'v'], ['likes', 'l'], ['replies', 'c'], ['reposts', 'rt'], ['quotes', 'q']]) next[short] = p[k] ?? old?.[short] ?? null;
       // 计数只会因删除而小幅回落；取较新的观察值。
+      // 正文：自己的帖子都存（按数据挑「我的风格」例句）；别人的原创够得上爆文（或是监控账号）才存，进「爆文库」；其余只记数字。
+      const mine = !!a.meId && p.authorId === a.meId;
+      const viral = !mine && !p.reply && (watched.has(a.users[p.authorId]?.handle) || (next.v ?? 0) >= VIRAL_KEEP.views || (next.l ?? 0) >= VIRAL_KEEP.likes);
+      if (mine || viral || old?.x && !mine && !p.reply) { const x = p.text || old?.x; if (x) next.x = x; }
+      const m = p.media ? MEDIA[p.media] : old?.m; if (m && next.x) next.m = m;
       a.posts[p.id] = next;
     }
     prune(a);
@@ -106,6 +121,9 @@
       const room = LIMITS.posts - Math.min(mine.length, LIMITS.mine);
       if (others.length > room) drop(others, room);
     }
+    // 爆文库最多保留 LIMITS.viral 条别人的正文：超出时去掉最旧帖子的正文（数字照样保留）。
+    const texts = ids.filter(k => a.posts[k] && a.posts[k].x && a.posts[k].a !== a.meId);
+    if (texts.length > LIMITS.viral) texts.sort((x, y) => a.posts[y].t - a.posts[x].t).slice(LIMITS.viral).forEach(k => { delete a.posts[k].x; delete a.posts[k].m; });
     const people = Object.keys(a.users);
     if (people.length > LIMITS.people) people.filter(k => k !== a.meId).sort((x, y) => (a.users[y].seen || 0) - (a.users[x].seen || 0)).slice(LIMITS.people - 1).forEach(k => delete a.users[k]);
   }
@@ -205,5 +223,32 @@
     out.me = mineRow ? { ...mineRow, rank: mineAt >= 0 ? mineAt + 1 : null, of: eligible.length } : null;
     return out;
   }
-  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, TIERS, BOARDS });
+  // 「爆文」：你刷 X 时看到过、存了正文的别人的原创。scope：all / watch（只看监控账号）。
+  const VIRAL_SORTS = ['burst', 'views', 'time'], VIRAL_LEVELS = ['all', 'fast', 'hot'], VIRAL_FORMS = ['all', 'photo', 'text', 'video'];
+  function viral(state, { viewer, scope = 'all', days = 3, level = 'all', form = 'all', minViews = 0, minLikes = 0, sort = 'burst', watch = [], limit = 100 } = {}, now = Date.now()) {
+    if (!['all', 'watch'].includes(scope) || ![1, 3, 7, 30].includes(days) || !VIRAL_LEVELS.includes(level) || !VIRAL_FORMS.includes(form) || !VIRAL_SORTS.includes(sort) ||
+      !Number.isSafeInteger(minViews) || minViews < 0 || !Number.isSafeInteger(minLikes) || minLikes < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 300) throw Error('爆文筛选参数异常');
+    const { handle: h, account: a } = resolveAccount(state, viewer), watched = new Set(watchList(watch)), since = now - days * DAY;
+    const out = { handle: h, total: 0, rows: [], watch: [...watched] };
+    if (!a) return out;
+    const rows = [];
+    for (const [pid, p] of Object.entries(a.posts)) {
+      const u = a.users[p.a];
+      if (!p.x || p.r || p.a === a.meId || !u || p.t < since) continue;
+      out.total++;
+      const hours = Math.max(0.5, ((p.s || now) - p.t) / 3600000), burst = p.v != null ? Math.round(p.v / hours) : 0;
+      const tier = burst >= BURST.hot ? 'hot' : burst >= BURST.fast ? 'fast' : 'normal', media = p.m === 'v' ? 'video' : p.m === 'p' ? 'photo' : 'text';
+      const isWatched = watched.has(u.handle);
+      if (scope === 'watch' && !isWatched) continue;
+      if (level === 'fast' && tier === 'normal' || level === 'hot' && tier !== 'hot') continue;
+      if (form !== 'all' && form !== media) continue;
+      if ((p.v ?? 0) < minViews || (p.l ?? 0) < minLikes) continue;
+      rows.push({ id: pid, handle: u.handle, name: u.name, followers: u.followers, t: p.t, seen: p.s || null, text: p.x, media, views: p.v ?? null, likes: p.l ?? null, replies: p.c ?? null, reposts: p.rt ?? null, quotes: p.q ?? null, burst, tier, watched: isWatched, url: `https://x.com/${u.handle}/status/${pid}` });
+    }
+    const key = sort === 'time' ? r => r.t : sort === 'views' ? r => r.views ?? 0 : r => r.burst;
+    out.rows = rows.sort((x, y) => key(y) - key(x) || y.t - x.t).slice(0, limit);
+    out.matched = rows.length;
+    return out;
+  }
+  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, viral, watchList, VIRAL_KEEP, BURST, TIERS, BOARDS });
 })();

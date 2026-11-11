@@ -62,6 +62,7 @@
   }
   function show(text, error = false) {
     if (!panel.isConnected) document.body.append(panel);
+    if (panel.hidden) document.querySelectorAll('.xrw-float').forEach(n => { n.hidden = true; });
     theme(); panel.hidden = false; status.textContent = text; status.dataset.error = String(error);
     action.textContent = state.busy ? '取消' : state.ctx ? '重新生成' : ''; action.hidden = !action.textContent;
     note.hidden = !state.list.length;
@@ -201,7 +202,18 @@
           pending = { ctx, at: Date.now(), before: existing, button };
           flash(button, '打开中…'); show('正在打开回复框…'); target.click(); schedule(60);
         });
-        slot.after(button);
+        // 「改写」：就在当前页面弹出改写面板（rewrite-page.js），按你的写法和字数重写；不会自动发送。
+        const rewrite = make('button', 'xra-tl', '改写'); rewrite.type = 'button'; rewrite.title = '就在这里用 AI 改写这条帖子：选写法和字数，改完复制或填进发帖框（不会自动发送）';
+        rewrite.addEventListener('click', async event => {
+          if (!event.isTrusted) return; event.preventDefault(); event.stopPropagation();
+          const ctx = articleContext(article), link = article.querySelector('a[href*="/status/"] time')?.closest('a')?.href || '';
+          if (!ctx?.text && !link) { show('没读到这条帖子的内容', true); return; }
+          const page = globalThis.__xSuiteRewritePage;
+          if (page) { page.open({ text: ctx?.text || '', author: ctx?.author || '', url: link, long: !!article.querySelector('[data-testid="tweet-text-show-more-link"]') }, rewrite); return; }
+          let r; try { r = await chrome.runtime.sendMessage({ type: 'X_SUITE_OPEN_REWRITE', text: ctx?.text || '', author: ctx?.author || '', url: link }); } catch { r = null; }
+          if (!r?.ok) show('打不开改写页：扩展刚更新，请刷新页面后再试', true);
+        });
+        slot.after(button, rewrite);
       }
     }
   }

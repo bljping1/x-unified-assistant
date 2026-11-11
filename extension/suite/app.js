@@ -3,6 +3,9 @@ import {mountInteractionRanking} from './interaction-ranking-ui.js';
 import {mountReader} from './reader-ui.js';
 import {mountCreator} from './creator.js';
 import {mountStudio} from './studio.js';
+import {mountRewrite} from './rewrite.js';
+import {mountViral} from './viral.js';
+import {mountToolbox} from './toolbox.js';
 import {mountGrowth} from './growth.js';
 import {mountHotspots} from './hotspots-ui.js';
 import {mountXHotspots} from './x-hotspots-ui.js';
@@ -12,7 +15,7 @@ import {paintAvatar} from '../ui/avatar.js';
 import {cachedDisplayProfile} from '../ui/account-display.js';
 
 const api=globalThis.chrome,root=document.querySelector('#workspace'),status=document.querySelector('#global-status');
-const titles={overview:'工作台',relations:'关系管理',history:'关系历史',library:'素材收藏',hotspots:'国内热点',xhotspots:'X 中文榜',interactions:'互动排名',growth:'成长看板',circle:'圈内榜',insights:'内容与账号分析',filters:'信息流过滤',studio:'发帖助手',creator:'创作与卡片',share:'关系分享卡',publish:'发布中心',ai:'AI / API 设置',backup:'关系备份与恢复',settings:'设置与功能状态'};
+const titles={overview:'工作台',relations:'关系管理',history:'关系历史',library:'素材收藏',hotspots:'国内热点',xhotspots:'X 中文榜',interactions:'互动排名',growth:'成长看板',circle:'圈内榜',insights:'内容与账号分析',filters:'信息流过滤',studio:'发帖助手',rewrite:'AI 改写',viral:'爆文',toolbox:'工具箱',creator:'创作与卡片',share:'关系分享卡',publish:'发布中心',ai:'AI / API 设置',backup:'关系备份与恢复',settings:'设置与功能状态'};
 let mounted=null,ticket=0;
 const elem=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 const message=t=>status.textContent=t;
@@ -34,6 +37,13 @@ connectButton.onclick=async()=>{if(accountIdentified||!accountChip.hidden){messa
 window.addEventListener('focus',()=>{if(Date.now()-lastAccountCheck>15000)void refreshAccount()});
 void refreshAccount();
 document.querySelector('#version').textContent='v'+(api?.runtime?.getManifest?.().version??'开发版');
+// 新版本提醒：文件夹里的扩展已经更新、但 Chrome 还在跑旧版时，顶上出一条横幅，一键重新加载（不用去 chrome://extensions）。
+async function checkUpdate(){try{const running=api.runtime.getManifest().version,disk=(await (await fetch(api.runtime.getURL('manifest.json'),{cache:'no-store'})).json()).version;
+ if(!disk||disk===running||document.querySelector('#update-banner'))return;
+ const bar=elem('div',null,'notice');bar.id='update-banner';bar.style.cssText='margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:#fff7e6';
+ const go=elem('button','重新加载扩展');go.onclick=async()=>{go.disabled=true;go.textContent='正在重新加载…';try{await api.storage.local.set({'x-suite:reopen-after-reload':{at:Date.now(),hash:location.hash}})}catch{}api.runtime.reload()};
+ bar.append(elem('b',`X 统一助手有新版本 v${disk}（正在运行 v${running}）`),elem('span','点右边按钮让新功能生效；之后已经打开的 X 页面要刷新一下。'),go);status.before(bar)}catch{}}
+void checkUpdate();window.addEventListener('focus',()=>void checkUpdate());
 const query=new URLSearchParams(location.search);if(!location.hash&&titles[query.get('view')])history.replaceState(null,'',location.pathname+location.search+'#'+query.get('view'));
 function feature(name,text,route,label='已整合'){const c=elem('section',null,'feature-card');c.append(elem('span',label,'badge'),elem('h3',name),elem('p',text));const a=elem('a','进入 →');a.href='#'+route;c.append(a);return c}
 async function overview(current){
@@ -48,5 +58,5 @@ function settings(){
  const rows=[['关系检测 / 单个与批量操作','已整合','保留完整性判断、24 小时保护、停止与恢复；真实 X 账号待验证'],['双向关系标签','已整合','只展示已取得的关系字段，缺失标为未知'],['双向互动次数','本机观察','首页与列表流显示四类已见互动；对方点赞/历史不完整，未知不记为 0'],['互动排名','本机观察','按双向合计、我给他、他给我排序；按首次本机记录筛选时间，支持分页'],['卡片 / 长文拆图 / 分发','已整合','原高级编辑器保留在 X 帖子旁；目标平台页面待验证'],['内容分析 / 账号画像 / 资料问答','需 AI 连接','只依据输入与本机样本，回答不是账号本人观点'],['关键词过滤 / 白名单 / 备注','已整合','默认关闭，按本机观察账号隔离'],['国内热点 / NewsNow','已接入','微博、知乎、百度、抖音；进入页面按需获取，带缓存，不是 X 中文热榜'],['X 中文榜 / X榜单','第三方来源','右侧搜索框下展示增速/热帖榜；可见时每3分钟检查，保留来源时间与原排名'],['热门内容 / 互动机会','本机样本','只对本机取得的内容排序，不是全站榜单或曝光预测'],['低活跃复查 / 资料变化','样本受限','支持 1/2/3/6/12 个月；无样本仍未知，历史从观察开始'],['X 屏蔽辅助','已整合','核对账号后打开原生确认，由你在 X 完成最后一步'],['全站影响力 / 社区评价','待数据源','缺少公开后端，不显示虚构评分'],['twscrape 数据采集','未接入','本版使用 X 页面与本机已有数据，没有安装或登录采集器'],['Web3','已排除','不提供代币、链上、币价、投资与 Web3 榜单']];
  for(const values of rows){const row=elem('tr');for(const value of values)row.append(elem('td',value));root.querySelector('#coverage').append(row)}
 }
-async function render(){const current=++ticket;mounted?.dispose?.();mounted=null;const route=location.hash.slice(1).split('?')[0];const view=titles[route]?route:'overview';document.querySelector('#page-title').textContent=titles[view];document.querySelectorAll('[data-view]').forEach(n=>{const active=n.dataset.view===view;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')});root.replaceChildren();message('');try{if(['relations','history','backup','share'].includes(view))mounted=embedded(view);else if(['library','insights','filters'].includes(view))mounted=mountReader(root,{view});else if(['creator','publish'].includes(view))mounted=mountCreator(root,{view});else if(view==='studio')mounted=mountStudio(root);else if(view==='growth'||view==='circle')mounted=mountGrowth(root,{initial:view==='circle'?'circle':'mine'});else if(view==='hotspots')mounted=mountHotspots(root);else if(view==='xhotspots')mounted=mountXHotspots(root);else if(view==='ai')mounted=mountAI(root);else if(view==='interactions')mounted=mountInteractionRanking(root);else if(view==='settings')settings();else await overview(current)}catch(e){if(ticket!==current)return;root.replaceChildren(elem('h2','页面暂时无法打开'),elem('p',e.message,'error'));message('请重新加载插件后重试。')}}
+async function render(){const current=++ticket;mounted?.dispose?.();mounted=null;const route=location.hash.slice(1).split('?')[0];const view=titles[route]?route:'overview';document.querySelector('#page-title').textContent=titles[view];document.querySelectorAll('[data-view]').forEach(n=>{const active=n.dataset.view===view;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')});root.replaceChildren();message('');try{if(['relations','history','backup','share'].includes(view))mounted=embedded(view);else if(['library','insights','filters'].includes(view))mounted=mountReader(root,{view});else if(['creator','publish'].includes(view))mounted=mountCreator(root,{view});else if(view==='studio')mounted=mountStudio(root);else if(view==='rewrite')mounted=mountRewrite(root);else if(view==='viral')mounted=mountViral(root);else if(view==='toolbox')mounted=mountToolbox(root);else if(view==='growth'||view==='circle')mounted=mountGrowth(root,{initial:view==='circle'?'circle':'mine'});else if(view==='hotspots')mounted=mountHotspots(root);else if(view==='xhotspots')mounted=mountXHotspots(root);else if(view==='ai')mounted=mountAI(root);else if(view==='interactions')mounted=mountInteractionRanking(root);else if(view==='settings')settings();else await overview(current)}catch(e){if(ticket!==current)return;root.replaceChildren(elem('h2','页面暂时无法打开'),elem('p',e.message,'error'));message('请重新加载插件后重试。')}}
 window.addEventListener('hashchange',render);window.addEventListener('pagehide',()=>mounted?.dispose?.(),{once:true});void render();

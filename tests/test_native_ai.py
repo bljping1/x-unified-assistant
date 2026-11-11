@@ -170,6 +170,86 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(host.cli_call(settings, message, '/isolated', capture), '{"verdict":"能发"}')
         self.assertEqual(seen[-1][seen[-1].index('--effort') + 1], 'medium')
 
+    def test_rewrite_tasks_are_known_and_image_prompt_is_separate(self):
+        for task in ('x_rewrite', 'x_rewrite_free', 'x_angles', 'x_image_prompt', 'x_image'):
+            message = request(provider='codex'); message['task'] = task
+            self.assertEqual(host.validate_request(message)['task'], task)
+        image = request(provider='codex'); image['task'] = 'x_image'
+        system, _ = host.prompts(image)
+        self.assertIn('只使用图片生成工具', system); self.assertNotIn('不要调用工具', system)
+        text = request(provider='codex'); text['task'] = 'x_rewrite'
+        self.assertIn('不要调用工具', host.prompts(text)[0])
+
+    def test_codex_image_argv_only_reenables_image_generation(self):
+        help_text, features, version = self.codex_capabilities()
+        argv = host.codex_argv('/fixed/codex', 'default', help_text, features, version, allow_image=True)
+        self.assertNotIn('image_generation', argv)
+        for flag in ('shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use'):
+            self.assertEqual(argv[argv.index(flag) - 1], '--disable')
+        self.assertEqual(argv[argv.index('--sandbox') + 1], 'read-only')
+        plain = host.codex_argv('/fixed/codex', 'default', help_text, features, version)
+        self.assertEqual(plain[plain.index('image_generation') - 1], '--disable')
+
+    def test_image_call_picks_up_the_new_codex_image_and_rejects_other_tools(self):
+        help_text, features, version = self.codex_capabilities()
+        settings = {'schemaVersion': 1, 'cli': {'codex': {'enabled': True, 'model': 'default'}}}
+        message = request(provider='codex'); message['task'] = 'x_image'; message['input'] = '【内容】\n兄弟们早\n\n【画面风格】极简高级\n\n【画幅】横版 16:9'
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
+            old = Path(home) / 'generated_images' / 'old' / 'a.png'; old.parent.mkdir(parents=True); old.write_bytes(b'old')
+            os.utime(old, (1, 1))
+            seen = {}
+            def capture(argv, cwd_, timeout=8, stdin=None):
+                if '--version' in argv: return version
+                if '--help' in argv: return help_text
+                if 'features' in argv: return features
+                seen['argv'], seen['timeout'], seen['stdin'] = argv, timeout, stdin.decode()
+                new = Path(home) / 'generated_images' / 'sess' / 'call.png'; new.parent.mkdir(parents=True, exist_ok=True); new.write_bytes(b'\x89PNG new')
+                return json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '已生成'}})
+            def encode(path, ratio, workdir):
+                seen['picked'], seen['ratio'] = path, ratio
+                return 'data:image/jpeg;base64,QUJD'
+            with patch.dict(os.environ, {'CODEX_HOME': home}), patch.object(host, 'cli_executable', return_value='/fixed/codex'):
+                self.assertEqual(host.image_call(settings, message, cwd, capture, encode), 'data:image/jpeg;base64,QUJD')
+                self.assertTrue(seen['picked'].endswith('sess/call.png')); self.assertEqual(seen['ratio'], '16:9')
+                self.assertEqual(seen['timeout'], host.IMAGE_TIMEOUT); self.assertNotIn('image_generation', seen['argv'])
+                self.assertIn('兄弟们早', seen['stdin'])
+                def tool_run(argv, cwd_, timeout=8, stdin=None):
+                    if 'exec' in argv and '-' in argv:
+                        return json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'id'}})
+                    return capture(argv, cwd_, timeout, stdin)
+                with self.assertRaisesRegex(host.SuiteError, 'CLI_TOOL_ACTIVITY'):
+                    host.image_call(settings, message, cwd, tool_run, encode)
+                def nothing(argv, cwd_, timeout=8, stdin=None):
+                    if 'exec' in argv and '-' in argv:
+                        return json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '抱歉'}})
+                    return capture(argv, cwd_, timeout, stdin)
+                with self.assertRaisesRegex(host.SuiteError, 'IMAGE_NOT_FOUND'):
+                    host.image_call(settings, message, cwd, nothing, encode)
+                claude = dict(message, provider='claude')
+                with self.assertRaisesRegex(host.SuiteError, 'IMAGE_PROVIDER_UNSUPPORTED'):
+                    host.image_call(settings, claude, cwd, capture, encode)
+
+    def test_image_crop_ratio_and_png_fallback(self):
+        self.assertEqual(host.crop_box(1536, 1024, '16:9'), (864, 1536))
+        self.assertEqual(host.crop_box(1024, 1536, '16:9'), (576, 1024))
+        self.assertEqual(host.crop_box(1536, 1024, '9:16'), (1024, 576))
+        self.assertEqual(host.crop_box(1536, 1024, '1:1'), (1024, 1024))
+        self.assertEqual(host.image_ratio('【画幅】竖版 9:16'), '9:16'); self.assertEqual(host.image_ratio('没写'), '1:1')
+        with tempfile.TemporaryDirectory() as d:
+            png = Path(d) / 'a.png'; png.write_bytes(b'\x89PNGdata')
+            self.assertEqual(host.encode_image(png, '1:1', d, sips='/no/sips'), 'data:image/png;base64,' + __import__('base64').b64encode(b'\x89PNGdata').decode())
+            calls = []
+            def fake_run(argv, **kw):
+                calls.append(argv)
+                class R: stdout = 'pixelWidth: 1536\n  pixelHeight: 1024\n'
+                if '--out' in argv: Path(argv[-1]).write_bytes(b'x' * 10)
+                return R()
+            sips = Path(d) / 'sips'; sips.write_text('')
+            self.assertTrue(host.encode_image(png, '16:9', d, run=fake_run, sips=str(sips)).startswith('data:image/jpeg;base64,'))
+            self.assertEqual(calls[1][1:4], ['-c', '864', '1536'])
+        with self.assertRaises(host.SuiteError):
+            host.validate_image_result('data:text/html;base64,AAAA')
+
     def test_codex_warnings_are_not_failures(self):
         lines = [{'type': 'thread.started', 'thread_id': 't'},
                  {'type': 'item.completed', 'item': {'id': 'item_0', 'type': 'error', 'message': 'Under-development features enabled: skip_host_skill_discovery.'}},

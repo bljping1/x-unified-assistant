@@ -4,6 +4,9 @@ export const GROWTH_KEY = 'xSuite.growth.v1';
 export const GROWTH_GET_MESSAGE = 'X_SUITE_GROWTH_GET';
 export const GROWTH_OBSERVE_MESSAGE = 'X_SUITE_GROWTH_OBSERVE';
 export const GROWTH_STYLE_MESSAGE = 'X_SUITE_GROWTH_STYLE';
+export const GROWTH_VIRAL_MESSAGE = 'X_SUITE_GROWTH_VIRAL';
+// 监控账号名单（爆文页里管理）：这些账号的原创不看数字全收进爆文库。
+export const WATCH_KEY = 'x-suite:watch:v1';
 
 export function installGrowth(api, { now = Date.now } = {}) {
   let queue = Promise.resolve();
@@ -30,16 +33,24 @@ export function installGrowth(api, { now = Date.now } = {}) {
       const viewer = G.handle(message.viewer) || undefined;
       return { ok: true, style: G.styleCandidates(await readState(), { viewer, days: message.days ?? 60 }, now()) };
     }
+    if (message.type === GROWTH_VIRAL_MESSAGE) {
+      if (!fromSuite(sender)) throw Error('爆文只能从助手主页面读取');
+      const watch = (await api.storage.local.get(WATCH_KEY))[WATCH_KEY], f = message.filters && typeof message.filters === 'object' ? message.filters : {};
+      const pick = (k, ok) => ok(f[k]) ? f[k] : undefined;
+      return { ok: true, viral: G.viral(await readState(), { viewer: G.handle(message.viewer) || undefined, watch, scope: pick('scope', v => typeof v === 'string'), days: pick('days', Number.isSafeInteger),
+        level: pick('level', v => typeof v === 'string'), form: pick('form', v => typeof v === 'string'), minViews: pick('minViews', Number.isSafeInteger), minLikes: pick('minLikes', Number.isSafeInteger),
+        sort: pick('sort', v => typeof v === 'string'), limit: pick('limit', Number.isSafeInteger) }, now()) };
+    }
     if (sender?.id !== api.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || new URL(sender.url).origin !== 'https://x.com') throw Error('成长数据来源异常');
     if (!G.handle(message.viewer)) throw Error('成长数据账号异常');
-    const state = await readState();
-    G.apply(state, message.viewer, message.batch, now());
+    const state = await readState(), watch = (await api.storage.local.get(WATCH_KEY))[WATCH_KEY];
+    G.apply(state, message.viewer, message.batch, now(), { watch });
     if (JSON.stringify(state).length > 9000000) throw Error('成长记录容量已满，已有数据保留');
     await api.storage.local.set({ [GROWTH_KEY]: state });
     return { ok: true };
   }
   const listener = (message, sender, reply) => {
-    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE].includes(message?.type)) return false;
+    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE, GROWTH_VIRAL_MESSAGE].includes(message?.type)) return false;
     const run = queue.then(() => process(message, sender)); queue = run.catch(() => {});
     run.then(reply, e => reply({ ok: false, error: e.message || '成长数据读取失败' })); return true;
   };

@@ -16,3 +16,12 @@ installGrowth(chrome);
 
 import {installAihot} from './aihot-background.js';
 installAihot(chrome);
+
+import {installRewrite} from './rewrite-background.js';
+installRewrite(chrome);
+
+import {installSchedule} from './schedule-background.js';
+installSchedule(chrome);
+
+import {installReopen} from './update-background.js';
+installReopen(chrome);

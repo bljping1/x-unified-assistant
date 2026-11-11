@@ -42,7 +42,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{messages.push({m,url:s.url,fr
     const worker = context.serviceWorkers().find(w => w.url().endsWith('/worker.js')) || await context.waitForEvent('serviceworker');
     const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
     await page.goto('https://x.com/home');
-    const tl = page.locator('#post [role=group] > .xra-tl');
+    const tl = page.locator('#post [role=group] > .xra-tl').filter({ hasText: 'AI回复' });
     await tl.waitFor();
     assert.equal(await page.evaluate(() => document.querySelector('.xra-tl').previousElementSibling.contains(document.getElementById('reply'))), true);
     results.push('PASS 时间线回复按钮旁出现「AI回复」');

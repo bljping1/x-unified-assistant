@@ -9,3 +9,4 @@ __pycache__/
 node_modules/
 test-results/
 本机AI检测结果.txt
+本机生图测试.*

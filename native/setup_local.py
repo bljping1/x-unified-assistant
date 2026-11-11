@@ -4,6 +4,7 @@
 做的事：找到两个命令行程序 → 检查登录（没登录就引导登录）→ 注册本机连接器 → 启用两者 → 各实测生成一次。
 不读取、不复制任何登录凭据；不改动 Chrome 里的扩展；结果写到「本机AI检测结果.txt」。
 """
+import base64
 import importlib.util
 import json
 import os
@@ -206,13 +207,18 @@ def review_ok(text):
     return isinstance(value, dict) and value.get('verdict') in ('能发', '改改再发', '别发'), value
 
 
-def live_test(provider, directory, task='x_reply', sample=SAMPLE):
+REWRITE_SAMPLE = (SAMPLE.split('\n\n【要回复的帖子】')[0] + '\n\n【写法】X爆文体：强钩子开头，短句、多分行，结尾抛问题引导互动。\n\n【字数】约 100 字\n\n【附加要求】无\n\n'
+                  '【原文素材】\n（素材 1，@example）\nX 最近调整了推荐算法，评论区互动的权重明显变高，很多小号靠认真回复大号的帖子涨粉更快。')
+IMAGE_SAMPLE = '【内容】\n评论区才是被低估的涨粉入口，认真回复大号比自己闷头发帖涨粉快。\n\n【画面风格】极简高级：大量留白，低饱和配色，干净几何，杂志感\n\n【画幅】横版 16:9（landscape 16:9）'
+
+
+def live_test(provider, directory, task='x_reply', sample=SAMPLE, timeout=170):
     message = {'op': 'run', 'requestId': 'setup-' + uuid.uuid4().hex[:16], 'task': task, 'input': sample, 'provider': provider}
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='x-suite-setup-') as cwd:
         try:
             done = subprocess.run([sys.executable, '-I', str(HERE / 'host.py'), '--worker', '--config-dir', str(directory)],
-                                  input=json.dumps(message).encode('utf-8'), capture_output=True, timeout=170, cwd=cwd, env=host.child_environment())
+                                  input=json.dumps(message).encode('utf-8'), capture_output=True, timeout=timeout, cwd=cwd, env=host.child_environment())
             value = json.loads(done.stdout.decode('utf-8') or '{}')
         except subprocess.TimeoutExpired:
             value = {'ok': False, 'error': 'TIMEOUT'}
@@ -337,6 +343,22 @@ def main():
                 say(f'  △ 审稿有回答但格式不标准（扩展里会照原话显示），用时 {seconds:.0f} 秒：' + short(value.get('result'), 300))
             else:
                 say(f'  ✗ 审稿失败：{value.get("error")}（用时 {seconds:.0f} 秒）')
+            say(f'  {NAMES[provider]}：再试一次「AI 改写」…')
+            value, seconds = live_test(provider, directory, 'x_rewrite', REWRITE_SAMPLE)
+            say(f'  ✓ 改写成功，用时 {seconds:.0f} 秒：' + short(value.get('result'), 160) if value.get('ok') else f'  ✗ 改写失败：{value.get("error")}（用时 {seconds:.0f} 秒）')
+            if provider == 'codex':
+                say('  ChatGPT（Codex）：再试一次「生图」，最多等 4 分钟…')
+                value, seconds = live_test(provider, directory, 'x_image', IMAGE_SAMPLE, timeout=260)
+                image = value.get('result') if value.get('ok') else None
+                if isinstance(image, str) and image.startswith('data:image/'):
+                    target = ROOT / ('本机生图测试.' + ('png' if image.startswith('data:image/png') else 'jpg'))
+                    try:
+                        target.write_bytes(base64.b64decode(image.split(',', 1)[1]))
+                        say(f'  ✓ 生图成功，用时 {seconds:.0f} 秒，{len(image) * 3 // 4 // 1024} KB，已存到：{target.name}')
+                    except (OSError, ValueError):
+                        say(f'  ✓ 生图成功，用时 {seconds:.0f} 秒（测试图没能存下）')
+                else:
+                    say(f'  ✗ 生图失败：{value.get("error")}（用时 {seconds:.0f} 秒）')
         else:
             say(f'  ✗ 失败：{value.get("error")}（用时 {seconds:.0f} 秒）')
             diagnose(provider, paths[provider], cli[provider]['model'])

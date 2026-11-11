@@ -93,16 +93,16 @@ test('background accepts x.com observations and serves the suite only', async ()
 
 const said = (id, u, t, text, opts = {}) => { const tw = tweet(id, u, t, opts); tw.legacy.full_text = text; return tw; };
 
-test('only my own posts keep their text; replies lose the auto @ and trailing media link', () => {
+test('my own posts keep their text (others only when viral); replies lose the auto @ and trailing media link', () => {
   const me = user('9', 'me', 100), bob = user('2', 'bob', 5000), s = G.emptyState();
   G.apply(s, 'me', G.extract(page(
     said('1', me, NOW - DAY, '兄弟们，评论区是被低估的涨粉入口 &amp; 我试过 https://t.co/AbC123', { views: 900 }),
     said('2', me, NOW - DAY, '@bob @carol_x 这个我同意😂', { reply: true, likes: 4 }),
-    said('3', bob, NOW - DAY, '别人的帖子正文不该被存下', { views: 5000 }))), NOW);
+    said('3', bob, NOW - DAY, '别人的普通帖子正文不该被存下', { views: 4999, likes: 49 }))), NOW);
   const posts = s.accounts.me.posts;
   assert.equal(posts['1'].x, '兄弟们，评论区是被低估的涨粉入口 & 我试过');
   assert.equal(posts['2'].x, '这个我同意😂');
-  assert.equal(posts['3'].x, undefined); assert.equal(posts['3'].v, 5000);
+  assert.equal(posts['3'].x, undefined); assert.equal(posts['3'].v, 4999);
   // 以后只更新数字的批次不会把正文冲掉
   const update = G.extract(page(tweet('1', me, NOW - DAY, { views: 1200 }))); delete update.posts[0].text;
   G.apply(s, 'me', update, NOW); assert.equal(posts['1'].x, '兄弟们，评论区是被低估的涨粉入口 & 我试过'); assert.equal(posts['1'].v, 1200);
@@ -143,4 +143,72 @@ test('style candidates are served to the suite page only', async () => {
 test('number formatting', () => {
   assert.equal(compact(12345), '1.2万'); assert.equal(compact(250000), '25万'); assert.equal(compact(-30), '-30'); assert.equal(compact(null), '—');
   assert.equal(change(150, 100), 50); assert.equal(change(5, 0), null);
+});
+
+const media = (tw, type) => { tw.legacy.extended_entities = { media: [{ type }] }; return tw; };
+test('爆文库：别人的原创够 5000 浏览或 50 赞（或是监控账号）才存正文和形式；回复不存', () => {
+  const me = user('9', 'me', 100), bob = user('2', 'bob', 5000), amy = user('3', 'Amy_W', 300), s = G.emptyState();
+  G.apply(s, 'me', G.extract(page(
+    media(said('31', bob, NOW - 3600000, '这条视频爆了', { views: 20000, likes: 10 }), 'video'),
+    media(said('32', bob, NOW - 3600000, '图文，赞多', { views: 100, likes: 60 }), 'photo'),
+    said('33', bob, NOW - 3600000, '数字不够', { views: 4000, likes: 3 }),
+    said('34', amy, NOW - 3600000, '监控账号随手一条', { views: 12, likes: 0 }),
+    said('35', amy, NOW - 3600000, '@bob 监控账号的回复不存', { views: 9000, reply: true }),
+    media(said('36', me, NOW - 3600000, '我自己的帖子', { views: 3 }), 'animated_gif'))), NOW, { watch: ['amy_w', '@bad', 'x'.repeat(16)] });
+  const p = s.accounts.me.posts;
+  assert.deepEqual([p['31'].x, p['31'].m], ['这条视频爆了', 'v']);
+  assert.deepEqual([p['32'].x, p['32'].m], ['图文，赞多', 'p']);
+  assert.equal(p['33'].x, undefined); assert.equal(p['33'].m, undefined);
+  assert.equal(p['34'].x, '监控账号随手一条');
+  assert.equal(p['35'].x, undefined);
+  assert.deepEqual([p['36'].x, p['36'].m], ['我自己的帖子', 'v']);
+  // 之后只更新数字、没有正文的批次不冲掉正文
+  const update = G.extract(page(tweet('31', bob, NOW - 3600000, { views: 30000 }))); delete update.posts[0].text;
+  G.apply(s, 'me', update, NOW); assert.equal(p['31'].x, '这条视频爆了'); assert.equal(p['31'].v, 30000);
+  assert.throws(() => G.validate({ posts: [{ id: '5', authorId: '9', t: NOW, reply: false, media: 'gif' }], users: [] }));
+});
+
+test('爆文筛选：爆发指数、级别、形式、门槛、只看监控、时间范围和排序', () => {
+  const s = G.emptyState(), bob = user('2', 'bob', 5000), amy = user('3', 'amy', 300), me = user('9', 'me', 100);
+  G.apply(s, 'me', G.extract(page(
+    media(said('41', bob, NOW - 2 * 3600000, '两小时 1 万浏览', { views: 10000, likes: 80 }), 'photo'),   // 5000/小时 → 爆发
+    said('42', bob, NOW - 10 * 3600000, '十小时 1 万浏览', { views: 10000, likes: 300 }),                 // 1000/小时 → 高速
+    media(said('43', amy, NOW - 3600000, '监控账号的视频', { views: 200, likes: 2 }), 'video'),            // 200/小时 → 普通
+    said('44', bob, NOW - 5 * DAY, '五天前的', { views: 900000, likes: 9000 }),
+    said('45', me, NOW - 3600000, '自己的不进爆文', { views: 99999 }))), NOW, { watch: ['amy'] });
+  const run = f => G.viral(s, { viewer: 'me', watch: ['amy'], ...f }, NOW);
+  let r = run({});
+  assert.deepEqual(r.rows.map(x => x.id), ['41', '42', '43']); assert.equal(r.total, 3);
+  assert.deepEqual(r.rows.map(x => [x.burst, x.tier, x.media]), [[5000, 'hot', 'photo'], [1000, 'fast', 'text'], [200, 'normal', 'video']]);
+  assert.equal(r.rows[0].url, 'https://x.com/bob/status/41'); assert.equal(r.rows[2].watched, true);
+  assert.deepEqual(run({ level: 'fast' }).rows.map(x => x.id), ['41', '42']);
+  assert.deepEqual(run({ level: 'hot' }).rows.map(x => x.id), ['41']);
+  assert.deepEqual(run({ form: 'video' }).rows.map(x => x.id), ['43']);
+  assert.deepEqual(run({ form: 'text' }).rows.map(x => x.id), ['42']);
+  assert.deepEqual(run({ minLikes: 100 }).rows.map(x => x.id), ['42']);
+  assert.deepEqual(run({ minViews: 10000, sort: 'time' }).rows.map(x => x.id), ['41', '42']);
+  assert.deepEqual(run({ scope: 'watch' }).rows.map(x => x.id), ['43']);
+  assert.deepEqual(run({ days: 7, sort: 'views' }).rows.map(x => x.id), ['44', '41', '42', '43']);
+  assert.throws(() => run({ sort: 'evil' })); assert.throws(() => run({ days: 2 })); assert.throws(() => run({ minViews: -1 }));
+});
+
+test('爆文库最多保留 800 条别人的正文：超出时去掉最旧的正文，数字保留', () => {
+  const s = G.emptyState(), bob = user('2', 'bob', 5000), tweets = [];
+  for (let i = 0; i < 805; i++) tweets.push(said(String(1000 + i), bob, NOW - (900 - i) * 60000, `第 ${i} 条爆文`, { views: 6000 }));
+  for (let i = 0; i < tweets.length; i += 250) G.apply(s, 'me', G.extract(page(...tweets.slice(i, i + 250))), NOW);
+  const p = s.accounts.me.posts, kept = Object.values(p).filter(x => x.x);
+  assert.equal(kept.length, 800); assert.equal(p['1000'].x, undefined); assert.equal(p['1000'].v, 6000); assert.equal(p['1804'].x, '第 804 条爆文');
+});
+
+test('爆文只给助手主页面读；收集时读监控名单', async () => {
+  const api = fakeApi(); installGrowth(api, { now: () => NOW });
+  api.store['x-suite:watch:v1'] = ['amy'];
+  const x = { id: 'ext', frameId: 0, url: 'https://x.com/home', tab: { id: 1, url: 'https://x.com/home' } };
+  const batch = G.extract(page(user('9', 'me', 42), said('51', user('3', 'amy', 300), NOW - 3600000, '监控账号的新帖', { views: 10 })));
+  assert.deepEqual(await call(api, { type: 'X_SUITE_GROWTH_OBSERVE', viewer: 'me', batch }, x), { ok: true });
+  assert.equal((await call(api, { type: 'X_SUITE_GROWTH_VIRAL', viewer: 'me', filters: {} }, x)).ok, false);
+  const r = await call(api, { type: 'X_SUITE_GROWTH_VIRAL', viewer: 'me', filters: { scope: 'watch', days: 1, sort: 'time' } }, { id: 'ext', url: 'chrome-extension://ext/suite/index.html#viral' });
+  assert.equal(r.ok, true); assert.deepEqual(r.viral.rows.map(x => [x.handle, x.text, x.watched]), [['amy', '监控账号的新帖', true]]);
+  const bad = await call(api, { type: 'X_SUITE_GROWTH_VIRAL', filters: { sort: 'evil' } }, { id: 'ext', url: 'chrome-extension://ext/suite/index.html#viral' });
+  assert.equal(bad.ok, false);
 });

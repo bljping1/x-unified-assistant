@@ -13,7 +13,7 @@ function fixture() {
   return {api, sent};
 }
 
-test('x.com content script may only run the x_reply task, without choosing a provider', async () => {
+test('x.com content script may run x_reply (and the other page tasks), never choosing a provider', async () => {
   const f = fixture(), ai = installAI(f.api);
   try {
     const ok = await ai.handle({type: 'X_SUITE_AI', task: 'x_reply', input: '原帖内容：你好', requestId: 'xr-000000001'}, xSender);
@@ -25,7 +25,7 @@ test('x.com content script may only run the x_reply task, without choosing a pro
       {type: 'X_SUITE_AI', task: 'reply', input: 'x'},
       {type: 'X_SUITE_AI', task: 'summary', input: 'x'},
       {type: 'X_SUITE_AI', task: 'x_reply', input: 'x', provider: 'codex'},
-      {type: 'X_SUITE_AI', task: 'x_reply', input: 'x'.repeat(6001)},
+      {type: 'X_SUITE_AI', task: 'x_reply', input: 'x'.repeat(10001)},
       {type: 'X_SUITE_AI_STATUS'}, {type: 'X_SUITE_AI_CONFIG_GET'},
     ]) assert.equal((await ai.handle(message, xSender)).error, 'UNTRUSTED_SENDER', JSON.stringify(message).slice(0, 80));
   } finally { ai.dispose(); }
@@ -42,7 +42,24 @@ test('x.com compose box may also run the 审稿 task (x_review) through the chos
     assert.doesNotMatch(packet.input, /要回复的帖子/);
     for (const message of [
       {type: 'X_SUITE_AI', task: 'review', input: 'x'}, {type: 'X_SUITE_AI', task: 'x_post', input: 'x'},
-      {type: 'X_SUITE_AI', task: 'x_review', input: 'x', provider: 'claude'}, {type: 'X_SUITE_AI', task: 'x_review', input: 'x'.repeat(6001)},
+      {type: 'X_SUITE_AI', task: 'x_review', input: 'x', provider: 'claude'}, {type: 'X_SUITE_AI', task: 'x_review', input: 'x'.repeat(10001)},
+    ]) assert.equal((await ai.handle(message, xSender)).error, 'UNTRUSTED_SENDER', JSON.stringify(message).slice(0, 80));
+  } finally { ai.dispose(); }
+});
+
+test('x.com 页面里的改写面板只能跑改写任务（按/不按我的风格），由后台决定用哪个 AI', async () => {
+  const f = fixture(), ai = installAI(f.api);
+  try {
+    for (const [task, styled] of [['x_rewrite', true], ['x_rewrite_free', false]]) {
+      const ok = await ai.handle({type: 'X_SUITE_AI', task, input: '【写法】X爆文体：…\n\n【原文素材】\n（素材 1，@bob 的 X 帖子）\n今天发布了新版本', requestId: 'rw-00000000' + (styled ? 1 : 2)}, xSender);
+      assert.equal(ok.ok, true, task);
+      const packet = f.sent.at(-1);
+      assert.deepEqual([packet.task, packet.provider], [task, 'codex']);
+      assert.equal(/^【我的风格】/.test(packet.input), styled, task);
+    }
+    for (const message of [
+      {type: 'X_SUITE_AI', task: 'x_rewrite', input: 'x', provider: 'claude'}, {type: 'X_SUITE_AI', task: 'x_rewrite', input: 'x'.repeat(10001)},
+      {type: 'X_SUITE_AI', task: 'x_angles', input: 'x'}, {type: 'X_SUITE_AI', task: 'x_image', input: 'x'}, {type: 'X_SUITE_AI', task: 'x_image_prompt', input: 'x'},
     ]) assert.equal((await ai.handle(message, xSender)).error, 'UNTRUSTED_SENDER', JSON.stringify(message).slice(0, 80));
   } finally { ai.dispose(); }
 });

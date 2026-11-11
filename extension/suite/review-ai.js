@@ -101,6 +101,7 @@
   }
   function show(text, error = false) {
     if (!panel.isConnected) document.body.append(panel);
+    if (panel.hidden) document.querySelectorAll('.xrw-float').forEach(n => { n.hidden = true; });
     theme(); panel.hidden = false; status.textContent = text; status.dataset.error = String(error);
     action.textContent = state.busy ? '取消' : state.editors.length ? '重新审' : ''; action.hidden = !action.textContent;
   }
@@ -132,7 +133,7 @@
   const textOf = e => (e?.innerText || e?.textContent || '').replace(/​/g, '').trim();
   function articleContext(root) {
     if (!root) return null;
-    const outside = n => !n.closest('[data-testid="quoteTweet"]') && !n.closest('[contenteditable="true"]') && !n.closest('[data-xrv]') && !n.closest('[data-xra]');
+    const outside = n => !n.closest('[data-testid="quoteTweet"]') && !n.closest('[contenteditable="true"]') && !n.closest('[data-xrv]') && !n.closest('[data-xra]') && !n.closest('[data-xrw]');
     const textNode = [...root.querySelectorAll('[data-testid="tweetText"]')].find(outside);
     const handles = [...root.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')].map(a => a.getAttribute('href')).filter(h => /^\/[A-Za-z0-9_]{1,15}$/.test(h || ''));
     const text = (textNode?.innerText || '').trim();
@@ -240,13 +241,13 @@
   }
   function addButtons() {
     for (const bar of document.querySelectorAll('[data-testid="toolBar"]')) {
-      if (bar.querySelector('.xrv-tool') || bar.closest('[data-xrv],[data-xra]')) continue;
+      if (bar.querySelector('.xrv-tool') || bar.closest('[data-xrv],[data-xra],[data-xrw]')) continue;
       const root = composerOf(bar); if (!root) continue;
       const tool = make('button', 'xrv-tool', '审稿'); tool.type = 'button'; tool.title = 'AI 审稿：看看能不能发、哪里要改（不会自动发送）';
       tool.addEventListener('mousedown', e => e.preventDefault());
       tool.addEventListener('click', e => {
         if (!e.isTrusted) return; e.preventDefault(); e.stopPropagation();
-        const editors = [...root.querySelectorAll(EDITOR)].filter(x => !x.closest('[data-xrv],[data-xra]'));
+        const editors = [...root.querySelectorAll(EDITOR)].filter(x => !x.closest('[data-xrv],[data-xra],[data-xrw]'));
         if (!editors.length) { show('没找到发帖框', true); return; }
         review(editors, root, replyContext(root, editors[0]), tool);
       });
