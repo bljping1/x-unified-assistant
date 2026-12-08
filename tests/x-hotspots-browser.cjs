@@ -1,4 +1,4 @@
-/* Isolated extension check; X_SUITE_LIVE_X=1 enables one anonymous xbangdan.com request. */
+/* Isolated extension check; X_SUITE_LIVE_X=1 enables an anonymous ranking refresh with provider failover. */
 const { chromium } = require('playwright');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 
@@ -17,7 +17,7 @@ async function main() {
       args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-background-networking', '--no-first-run'],
     });
     await context.setOffline(true);
-    await context.route('https://**/*', route => new URL(route.request().url()).hostname === 'xbangdan.com' ? route.continue() : route.abort());
+    await context.route('https://**/*', route => ['xbangdan.com', 'lanbuzhu.org'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
     let worker = context.serviceWorkers()[0];
     if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20000 });
     const id = worker.url().split('/')[2];
@@ -26,6 +26,7 @@ async function main() {
       globalThis.__xRequests = 0;
       globalThis.fetch = async (url, options) => {
         const source = new URL(url);
+        if (source.origin === 'https://lanbuzhu.org' && source.pathname === '/api/open/v1/hot') return new Response('', { status: 503 });
         if (source.origin !== 'https://xbangdan.com' || source.pathname !== '/hot.json' || !/^\d+$/.test(source.searchParams.get('t')) || options.credentials !== 'omit') throw new Error('Unexpected request');
         globalThis.__xRequests++;
         if (globalThis.__xFailure) throw new Error('模拟 X榜单网络中断');
@@ -67,6 +68,11 @@ async function main() {
     const after = await page.evaluate(async () => (await chrome.runtime.sendMessage({ type: 'X_SUITE_X_HOTSPOTS_GET' })).data);
     assert.equal(after.fetchedAt, before.fetchedAt); assert.equal(after.sourceUpdatedAt, before.sourceUpdatedAt); assert.deepEqual(after.boards, before.boards);
     result.checks.push('PASS: failed refresh retains both boards, source update time and previous fetch time');
+    const search = page.getByRole('link', { name: '在 X 看中文热门', exact: true });
+    const searchURL = new URL(await search.getAttribute('href', { timeout: 3000 }));
+    assert.equal(searchURL.origin, 'https://x.com');
+    assert.equal(searchURL.pathname, '/search');
+    assert.match(searchURL.searchParams.get('q'), /lang:zh/);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     await page.setViewportSize({ width: 1440, height: 1050 });
@@ -78,13 +84,35 @@ async function main() {
       await page.waitForFunction(() => {
         const status = document.querySelector('.x-hotspots-status')?.textContent || '';
         return status.includes('榜单已检查') || status.includes('榜单获取失败') || status.startsWith('获取失败，');
-      }, null, { timeout: 25000 });
+      }, null, { timeout: 32000 });
       const data = await page.evaluate(async () => (await chrome.runtime.sendMessage({ type: 'X_SUITE_X_HOTSPOTS_GET' })).data);
-      result.live = { status: !data.error && data.fetchedAt && data.boards.rate.length > 0 && data.boards.views.length > 0 ? 'PASS' : 'FAIL', error: data.error, fetchedAt: data.fetchedAt, sourceUpdatedAt: data.sourceUpdatedAt, counts: { rate: data.boards.rate.length, views: data.boards.views.length }, excluded: data.excluded };
+      result.live = { status: !data.error && data.fetchedAt && data.boards.rate.length > 0 && data.boards.views.length > 0 ? 'PASS' : 'FAIL', source: data.source, error: data.error, fetchedAt: data.fetchedAt, sourceUpdatedAt: data.sourceUpdatedAt, counts: { rate: data.boards.rate.length, views: data.boards.views.length }, excluded: data.excluded };
+      assert.equal(result.live.status, 'PASS', data.error || 'Live ranking returned no items');
       // Persist metadata and a small excerpt sample, not a full third-party data mirror.
       fs.writeFileSync(path.join(output, 'live-sample.json'), JSON.stringify({ ...data, boards: { rate: data.boards.rate.slice(0, 3), views: data.boards.views.slice(0, 3) } }, null, 2));
       await page.screenshot({ path: path.join(output, 'X中文榜.png') });
       result.checks.push('PASS: ordinary extension fetch completed; actual service outcome recorded under live');
+    }
+    if (process.env.X_SUITE_LIVE_X !== '1') {
+      await page.goto(`chrome-extension://${id}/suite/index.html#studio`);
+      await page.getByRole('button', { name: 'X热帖', exact: true }).click();
+      const status = page.locator('.studio-feed-status');
+      await page.getByText(/X 热帖获取失败，显示上次缓存/).waitFor({ timeout: 5000 });
+      assert.doesNotMatch(await status.innerText(), /已更新/);
+      assert.equal(await search.getAttribute('href'), searchURL.href);
+      assert.ok(await page.locator('.studio-item').count() > 0);
+      await worker.evaluate(() => chrome.storage.local.remove('xSuite.hotspots.xbangdan.v1'));
+      await page.reload();
+      await page.getByRole('button', { name: 'X热帖', exact: true }).click();
+      await page.getByRole('button', { name: '刷新', exact: true }).click();
+      await page.getByText(/X 热帖暂时不可用/).waitFor({ timeout: 5000 });
+      await search.waitFor({ timeout: 5000 });
+      assert.equal(await page.locator('.studio-item').count(), 0);
+      result.checks.push('PASS: Studio identifies a stale X ranking and offers official Chinese search, with or without a stored snapshot');
+      await page.getByRole('button', { name: 'AI热点', exact: true }).click();
+      assert.equal(await page.getByRole('link', { name: '在 AIHOT 看精选', exact: true }).getAttribute('href'), 'https://aihot.news/');
+      assert.equal(await search.count(), 0);
+      result.checks.push('PASS: AIHOT failure offers the official selected news page');
     }
     assert.deepEqual(result.pageErrors, []);
     result.status = 'PASS';

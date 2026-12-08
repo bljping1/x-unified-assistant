@@ -1,7 +1,7 @@
 /* 成长看板与圈内榜：只用 X 页面本来就加载的数据，在本机统计。不是全站数据。 */
 (() => {
   'use strict';
-  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 5000, snapshots: 45, bytes: 900000, text: 500, viral: 800, watch: 50 });
+  const LIMITS = Object.freeze({ batch: 300, users: 600, nodes: 15000, depth: 26, accounts: 8, posts: 9000, mine: 1200, people: 12000, snapshots: 45, bytes: 900000, text: 500, viral: 800, watch: 50 });
   // 别人的帖子达到其中一条才保存正文进「爆文库」；监控账号的原创不看数字全保存。
   const VIRAL_KEEP = Object.freeze({ views: 5000, likes: 50 });
   // 爆发指数 = 最后一次看到时的浏览量 ÷ 发出后的小时数。

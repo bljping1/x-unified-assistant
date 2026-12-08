@@ -18,7 +18,8 @@
   }
   let disposed = false, suspended = false, collapsed = false, active = false, loaded = false, busy = false;
   let board = 'rate', category = 'all', hours = 24, timer = null, scanTimer = null, localAttempt = 0, sidebar = null;
-  let data = { boards: { rate: [], views: [] }, fetchedAt: null, sourceUpdatedAt: null, lastAttemptAt: null, error: null };
+  const emptyData = () => ({ boards: { rate: [], views: [] }, fetchedAt: null, sourceUpdatedAt: null, lastAttemptAt: null, error: null, source: 'xbangdan', local: false });
+  let data = emptyData(), viewer = null;
   let deferredList = false;
   const abort = new AbortController(), rows = new Map();
   const host = make('div'); host.id = 'x-suite-x-hotspots-sidebar'; host.dataset.xSuiteHotspots = 'true';
@@ -50,11 +51,15 @@
   const sourceTime = make('p', 'xhs-source-time'), checkTime = make('p', 'xhs-check-time'), fetchedTime = make('p', 'xhs-fetched-time');
   const links = make('div', 'xhs-foot-links');
   const external = (text, href) => { const link = make('a', '', text); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; return link; };
-  links.append(external('完整榜单 ↗', 'https://xbangdan.com/posts/'), external('话题原站 ↗', 'https://xbangdan.com/words/'));
+  const searchLink = external('在 X 看中文热门 ↗', 'https://x.com/search?q=lang%3Azh%20min_faves%3A20%20-filter%3Areplies&src=typed_query&f=top');
+  searchLink.hidden = true;
+  const boardLink = external('完整榜单 ↗', 'https://xbangdan.com/posts/'), topicsLink = external('话题原站 ↗', 'https://xbangdan.com/words/');
+  links.append(boardLink, topicsLink);
+  const recovery = make('p', 'xhs-note'); recovery.append(searchLink);
   const details = make('details', 'xhs-details');
-  details.append(make('summary', '', '数据说明'), make('p', '', '第三方中文榜单，非 X 官方、非全站。'), fetchedTime,
-    make('p', 'xhs-note', '按来源快照时龄加已过时间筛选，并非精确发帖时间；时龄未知仅在 24 小时保留。Web3 关键词排除可能遗漏，源排名可不连续。'));
-  footer.append(footerRow, status, sourceTime, checkTime, links, details);
+  const scopeNote = make('p'), ageNote = make('p', 'xhs-note');
+  details.append(make('summary', '', '数据说明'), scopeNote, fetchedTime, ageNote);
+  footer.append(footerRow, status, sourceTime, checkTime, recovery, links, details);
   body.append(filters, times, count, list, boards, footer);
   const collapsedNote = make('p', 'xhs-collapsed-note', '榜单已收起，自动更新暂停'); collapsedNote.hidden = true;
   card.append(header, collapsedNote, body); shadow.append(card);
@@ -96,13 +101,37 @@
   for (const value of [3, 6, 12, 24]) option(times, `${value}小时`, value, value => { hours = value; });
   for (const [value, label] of [['rate', '增速榜'], ['views', '热帖榜']]) option(boards, label, value, value => { board = value; });
   function setStatus(text, error = false) { if (!disposed) { if (status.textContent !== text) status.textContent = text; status.hidden = !text; status.dataset.error = String(error); } }
+  function showStatus(skipped = '') {
+    if (data.local) return setStatus('第三方 X 榜单暂不可用，正在显示本机已看到的帖子。');
+    if (!data.error) return setStatus(skipped);
+    const hasCache = data.boards.rate.length || data.boards.views.length;
+    setStatus(`获取失败${hasCache ? '，保留旧榜单' : ''}：${data.error}`, true);
+  }
+  function currentViewer() {
+    if (location.origin !== 'https://x.com') return null;
+    const links = document.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"]');
+    if (links.length !== 1) return null;
+    try {
+      const url = new URL(links[0].getAttribute('href') || '', location.origin);
+      return url.origin === location.origin ? url.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/?$/)?.[1]?.toLowerCase() ?? null : null;
+    } catch { return null; }
+  }
+  function syncViewer() {
+    const next = currentViewer();
+    if (next === viewer) return;
+    viewer = next;
+    loaded = false;
+    if (data.local) { data = emptyData(); showStatus(); render(false); }
+  }
   function age(item) {
     if (finite(item.ageHours) == null) return null;
-    return data.sourceUpdatedAt ? item.ageHours + Math.max(0, Date.now() - data.sourceUpdatedAt) / 3600000 : null;
+    if (data.error && !data.local) return item.ageHours;
+    const at = data.source === 'lanbuzhu' ? data.fetchedAt : data.sourceUpdatedAt;
+    return at ? item.ageHours + Math.max(0, Date.now() - at) / 3600000 : null;
   }
   function selectedItems() {
     return data.boards[board].filter(item => {
-      if (category !== 'all' && item.category !== category) return false;
+      if (!data.local && category !== 'all' && item.category !== category) return false;
       const elapsed = age(item);
       return elapsed == null ? hours === 24 && (item.ageHours == null || item.ageHours <= 24) : elapsed <= hours;
     });
@@ -116,9 +145,22 @@
   function render(preserve = true) {
     if (disposed) return;
     for (const [group, value] of [[filters, category], [times, hours], [boards, board]]) for (const button of group.children) button.setAttribute('aria-pressed', String(button.dataset.value === String(value)));
-    sourceTime.textContent = `来源：X榜单 · 更新 ${time(data.sourceUpdatedAt)}`;
+    const backup = data.source === 'lanbuzhu';
+    const sourceName = data.local ? '本机观察' : backup ? '蓝不住' : 'X榜单';
+    card.setAttribute('aria-label', `X 中文榜，${sourceName}`);
+    boards.querySelector('[data-value="rate"]').textContent = backup ? '热度榜' : '增速榜';
+    boardLink.href = backup ? 'https://lanbuzhu.org/data/posts' : 'https://xbangdan.com/posts/';
+    links.hidden = data.local;
+    topicsLink.hidden = backup;
+    filters.hidden = data.local;
+    searchLink.hidden = !data.error;
+    sourceTime.textContent = data.local ? `来源：本机观察 · 最近看到 ${time(data.sourceUpdatedAt)}` : backup ? `来源：蓝不住（备用） · 取得 ${time(data.fetchedAt)}` : `来源：X榜单 · 更新 ${time(data.sourceUpdatedAt)}`;
     checkTime.textContent = `最近检查：${time(data.lastAttemptAt)}`;
+    fetchedTime.hidden = data.local;
     fetchedTime.textContent = `助手取得：${time(data.fetchedAt)}`;
+    scopeNote.textContent = data.local ? '样本来自当前账号近期在 X 上看到的帖子。' : backup ? '蓝不住收录账号的近 24 小时热帖，每榜最多 30 条，分别按来源热度和总曝光排序。' : '第三方中文榜单，非 X 官方、非全站。';
+    ageNote.textContent = data.local ? '每小时平均曝光按最后一次观察到的曝光量和当时时龄估算（最短按半小时计）。' :
+      '按来源快照时龄加已过时间筛选，并非精确发帖时间；时龄未知仅在 24 小时保留。Web3 关键词排除可能遗漏，源排名可不连续。';
     const items = selectedItems(), focused = shadow.activeElement?.closest('.xhs-item');
     if (preserve && focused) {
       deferredList = true; setStatus('正在阅读条目，列表将在焦点移开后更新。'); return false;
@@ -136,16 +178,23 @@
       row.link.href = item.url; row.link.target = '_blank'; row.link.rel = 'noopener noreferrer';
       row.text.textContent = Array.from(item.text).slice(0, 200).join('');
       row.author.textContent = `${item.name || '@' + item.handle} · 赞 ${number(item.likes)}`;
-      row.link.setAttribute('aria-label', `源排名 ${item.rank}，${item.name || item.handle}：${item.text.slice(0, 200)}`);
+      row.link.setAttribute('aria-label', `${data.local ? '本机样本排名' : '源排名'} ${item.rank}，${item.name || item.handle}：${item.text.slice(0, 200)}`);
       row.link.title = `@${item.handle} · 来源快照时龄 ${item.ageHours == null ? '未知' : number(item.ageHours) + ' 小时'}`;
       row.value.textContent = number(board === 'rate' ? item.viewsPerHour : item.views);
-      row.label.textContent = board === 'rate' ? '曝光/小时' : '总曝光';
+      row.label.textContent = board === 'rate' ? (data.local ? '平均曝光/小时' : '曝光/小时') : '总曝光';
     }
     for (const child of [...list.children]) if (!keep.has(child)) child.remove();
     for (const [id, row] of rows) if (!keep.has(row.li)) rows.delete(id);
-    if (!items.length) { const empty = make('li', 'xhs-empty', loaded ? '此赛道或时龄范围暂无可显示条目。' : '正在读取榜单快照…'); list.append(empty); }
+    if (!items.length) {
+      let text = '正在读取榜单快照…';
+      if (data.local) text = '这个时段的本机样本不足，可切换到更长的时间窗口。';
+      else if (data.error) text = '第三方榜单暂不可用，当前时段暂无可显示的帖子。';
+      else if (loaded) text = '此赛道或时龄范围暂无可显示条目。';
+      list.append(make('li', 'xhs-empty', text));
+    }
     const unknown = items.filter(item => age(item) == null).length;
-    count.textContent = `${board === 'rate' ? '曝光增速榜' : '总曝光榜'} · ${items.length} 条 · ${hours}小时窗口${unknown ? ` · 含${unknown}条时龄未知` : ''}`;
+    const boardLabel = board === 'views' ? '总曝光榜' : data.local ? '平均曝光速度榜' : backup ? '热度榜' : '曝光增速榜';
+    count.textContent = `${boardLabel} · ${items.length} 条 · ${data.error && !data.local && data.fetchedAt ? '旧快照的' : ''}${hours}小时窗口${unknown ? ` · 含${unknown}条时龄未知` : ''}`;
     if (!preserve) list.scrollTop = 0;
     else if (anchor?.isConnected) list.scrollTop += anchor.getBoundingClientRect().top - top - anchorOffset;
     else list.scrollTop = scroll;
@@ -160,10 +209,14 @@
       nextBoards[key] = incoming.boards[key].slice(0, 200).filter(item => item && typeof item.id === 'string' && typeof item.text === 'string' && Number.isInteger(item.rank) && item.rank > 0 && postUrl(item.url) && !seen.has(item.id) && seen.add(item.id)).map(item => ({ ...item, url: postUrl(item.url), name: typeof item.name === 'string' ? item.name : '', handle: typeof item.handle === 'string' ? item.handle : '', ageHours: finite(item.ageHours) }));
     }
     const error = typeof incoming.error === 'string' ? incoming.error : null;
-    const preserveOld = error && !nextBoards.rate.length && !nextBoards.views.length && (data.boards.rate.length || data.boards.views.length);
-    data = { boards: preserveOld ? data.boards : nextBoards, fetchedAt: preserveOld ? data.fetchedAt : stamp(incoming.fetchedAt), sourceUpdatedAt: preserveOld ? data.sourceUpdatedAt : stamp(incoming.sourceUpdatedAt), lastAttemptAt: stamp(incoming.lastAttemptAt), error };
-    loaded = true; const rendered = render();
-    if (rendered || error) setStatus(error ? `获取失败，保留旧榜单：${error}` : manual && typeof incoming.skippedReason === 'string' ? incoming.skippedReason : '', !!error);
+    const local = incoming.local === true;
+    const incomingSource = local ? 'local' : incoming.source === 'lanbuzhu' ? 'lanbuzhu' : 'xbangdan';
+    const preserveOld = !data.local && error && !nextBoards.rate.length && !nextBoards.views.length && (data.boards.rate.length || data.boards.views.length);
+    const source = preserveOld ? data.source : incomingSource;
+    const sourceChanged = data.source !== source;
+    data = { source, boards: preserveOld ? data.boards : nextBoards, fetchedAt: preserveOld ? data.fetchedAt : stamp(incoming.fetchedAt), sourceUpdatedAt: preserveOld ? data.sourceUpdatedAt : stamp(incoming.sourceUpdatedAt), lastAttemptAt: stamp(incoming.lastAttemptAt), error, local };
+    loaded = true; const rendered = render(!sourceChanged);
+    if (rendered || error) showStatus(manual && typeof incoming.skippedReason === 'string' ? incoming.skippedReason : '');
   }
   async function send(message) {
     try {
@@ -176,20 +229,39 @@
   }
   async function refresh(manual = false) {
     if (disposed || busy || !actuallyVisible() || collapsed) return;
+    syncViewer();
+    const requestedViewer = viewer;
     busy = true; localAttempt = Date.now(); refreshButton.setAttribute('aria-disabled', 'true'); refreshButton.textContent = '刷新中';
     if (timer) { clearInterval(timer); timer = setInterval(check, PERIOD); }
-    try { const response = await send({ type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: true }); if (!disposed) accept(response, manual); }
+    try {
+      const response = await send({ type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: true, ...(requestedViewer && { viewer: requestedViewer }) });
+      if (!disposed && requestedViewer === currentViewer()) accept(response, manual);
+    }
     catch (error) { setStatus(`获取失败，旧榜单保持不变：${error?.message || '后台暂不可用'}`, true); }
-    finally { if (!disposed) { busy = false; refreshButton.setAttribute('aria-disabled', 'false'); refreshButton.textContent = '刷新'; } }
+    finally {
+      if (!disposed) {
+        busy = false; refreshButton.setAttribute('aria-disabled', 'false'); refreshButton.textContent = '刷新';
+        if (requestedViewer !== currentViewer() || !loaded) check();
+      }
+    }
   }
   async function load() {
     if (disposed || loaded || busy) return;
+    const requestedViewer = viewer;
     busy = true;
-    try { const response = await send({ type: 'X_SUITE_X_HOTSPOTS_GET' }); if (!disposed) accept(response); }
-    catch (error) { loaded = true; setStatus(`缓存暂不可用：${error?.message || '后台暂不可用'}`, true); }
+    try {
+      const response = await send({ type: 'X_SUITE_X_HOTSPOTS_GET', ...(requestedViewer && { viewer: requestedViewer }) });
+      if (!disposed && requestedViewer === currentViewer()) accept(response);
+    }
+    catch (error) {
+      if (requestedViewer === currentViewer()) {
+        loaded = true; setStatus(`缓存暂不可用：${error?.message || '后台暂不可用'}`, true);
+      }
+    }
     finally { if (!disposed) { busy = false; check(); } }
   }
   function check() {
+    syncViewer();
     if (!active || !actuallyVisible() || collapsed || busy || disposed) return;
     if (!chrome.runtime?.id) { dispose(); return; }
     if (!loaded) { void load(); return; }
@@ -208,7 +280,9 @@
     active = !collapsed && actuallyVisible();
     auto.textContent = collapsed ? '已收起 · 自动暂停' : active ? '自动检查 · 每 3 分钟' : '自动暂停 · 等待可见';
     if (!active) { if (timer) clearInterval(timer); timer = null; return; }
-    if (!timer) { timer = setInterval(check, PERIOD); check(); }
+    const starting = !timer;
+    if (starting) timer = setInterval(check, PERIOD);
+    if (starting || !loaded) check();
   }
   function theme() {
     let color = null;
@@ -280,31 +354,41 @@
     }
     return null;
   }
+  let mountedAnchor = null;
   function reconcile() {
     scanTimer = null;
     if (disposed || suspended) return;
     if (!chrome.runtime?.id) { dispose(); return; }
+    syncViewer();
     const point = placement();
     if (point) {
       sidebar = point.column;
       const margin = `${point.topGap ?? 12}px`;
       if (host.style.marginTop !== margin) host.style.setProperty('margin-top', margin, 'important');
-      if (point.before) {
-        if (host.parentElement !== point.parent || host.nextElementSibling !== point.before) point.parent.insertBefore(host, point.before);
-      } else if (host.parentElement !== point.parent || point.anchor.nextElementSibling !== host) point.anchor.after(host);
+      const anchor = point.before ?? point.anchor;
+      // Another sidebar may keep its card next to this same anchor. Only mount
+      // when X replaces the anchor or parent, or our card was detached.
+      if (host.parentElement !== point.parent || anchor !== mountedAnchor) {
+        if (point.before) point.parent.insertBefore(host, anchor);
+        else anchor.after(host);
+        mountedAnchor = anchor;
+      }
       theme();
-    } else { host.remove(); sidebar = null; }
+    } else { host.remove(); mountedAnchor = null; sidebar = null; }
     hideLiveModules(sidebar);
     domestic?.reconcile();
     syncAuto();
   }
   function schedule() { if (!disposed && !suspended && !scanTimer) scanTimer = setTimeout(reconcile, 160); }
-  const observer = new MutationObserver(records => { if (records.some(record => record.target !== host && !host.contains(record.target))) schedule(); });
-  const observe = () => observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-theme'] });
+  const observer = new MutationObserver(records => {
+    if (records.some(record => record.target !== host && !host.contains(record.target) &&
+        (record.attributeName !== 'href' || record.target.matches('a[data-testid="AppTabBar_Profile_Link"]')))) schedule();
+  });
+  const observe = () => observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-theme', 'href'] });
   const intersection = new IntersectionObserver(() => syncAuto(), { threshold: 0 }); intersection.observe(host); intersection.observe(card);
   listen(toggle, 'click', safeClick(() => { collapsed = !collapsed; body.hidden = collapsed; collapsedNote.hidden = !collapsed; toggle.textContent = collapsed ? '展开' : '收起'; toggle.setAttribute('aria-expanded', String(!collapsed)); syncAuto(); }));
   listen(refreshButton, 'click', safeClick(() => { void refresh(true); }));
-  listen(list, 'focusout', () => { if (deferredList) queueMicrotask(() => { if (!shadow.activeElement?.closest('.xhs-item') && render()) setStatus(data.error ? `获取失败，保留旧榜单：${data.error}` : '', !!data.error); }); });
+  listen(list, 'focusout', () => { if (deferredList) queueMicrotask(() => { if (!shadow.activeElement?.closest('.xhs-item') && render()) showStatus(); }); });
   listen(document, 'visibilitychange', () => { if (document.visibilityState !== 'visible') syncAuto(); else reconcile(); });
   listen(window, 'resize', schedule);
   listen(window, 'popstate', schedule);

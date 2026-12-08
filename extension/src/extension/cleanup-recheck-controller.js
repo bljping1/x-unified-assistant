@@ -6,15 +6,15 @@ export function createCleanupRecheckController({storage,operationGate,verifyAcco
  if(!operationGate||[verifyAccount,run,recover].some(f=>typeof f!=='function'))throw Error('INVALID_RECHECK_CONTROLLER_CONFIGURATION');
  let state=null,recovering=true,live=false,cancelled=false,fatal=false,flight=Promise.resolve(),writes=Promise.resolve();
  const save=next=>{const action=writes.then(async()=>{await storage.set({[RECHECK_TASK_KEY]:structuredClone(next)});state=next});writes=action.catch(()=>{fatal=true});return action};
- const ready=(async()=>{
+ const loaded=(async()=>{
   state=(await storage.get(RECHECK_TASK_KEY))[RECHECK_TASK_KEY]??null;
   if(state?.status==='running')await save({...state,status:'interrupted',reason:'WORKER_RESTARTED',finishedAt:now()});
-  await recover();
- })().catch(error=>{fatal=true;throw error}).finally(()=>{recovering=false});
+ })();
+ const ready=loaded.then(recover).catch(error=>{fatal=true;throw error}).finally(()=>{recovering=false});
  return {
   ready,isRunning:()=>recovering||live||fatal,
   checkActive:async({accountId})=>!fatal&&live&&!cancelled&&state?.status==='running'&&state.accountId===accountId,
-  status:async()=>{await ready;return structuredClone(state)},
+  status:async()=>{await loaded;return structuredClone(state)},
   settled:()=>flight,
   async start({accountId,maxTargets,durationMs}){
    await ready;

@@ -4,11 +4,33 @@ export function createCleanupController({tasks,previews,workflow,pages,verifyAcc
  let execution=null,starting=false;
  const find=async id=>(await tasks.history()).tasks.find(t=>t.id===id);
  const release=async id=>{try{await pages.release({id})}catch(error){onError(error)}};
- function launch(id){
-  execution=(async()=>{
-   try{await workflow.run({id})}catch(error){onError(error)}
-   finally{await release(id);execution=null;}
-  })();
+ async function prepare(task,actual){
+  if((await find(task.id))?.status!=='running')return false;
+  const planned=planTask?await planTask(task):task;
+  let profileTarget;
+  if(loadAccount&&planned.items?.length>=1&&(!planned.locationPlan||planned.locationPlan[0]?.kind==='profile')){
+   const personId=planned.items[0].personId,account=await loadAccount(actual.accountId),handle=account?.people?.[personId]?.handle;
+   if(!/^[A-Za-z0-9_]{1,15}$/.test(handle||''))throw Error('TARGET_HANDLE_REQUIRED');
+   profileTarget={personId,handle};
+  }
+  if((await find(task.id))?.status!=='running')return false;
+  await pages.open({id:task.id,accountId:actual.accountId,handle:actual.handle,...(profileTarget?{profileTarget}:{})});
+  return (await find(task.id))?.status==='running';
+ }
+ function launch(task,actual){
+  const id=task.id;
+  execution=Promise.resolve().then(async()=>{
+   let prepared;
+   try{prepared=await prepare(task,actual)}
+   catch(error){
+    if((await find(id))?.status==='running'){
+     await tasks.abort({id,reason:'EXECUTION_PAGE_UNAVAILABLE',errorCode:error?.message||'EXECUTION_PAGE_UNAVAILABLE'});
+     await workflow.recover();
+    }
+    return;
+   }
+   if(prepared)await workflow.run({id});
+  }).catch(onError).finally(async()=>{await release(id);execution=null});
  }
  return {
   isExecuting:()=>starting||execution!==null,
@@ -20,7 +42,7 @@ export function createCleanupController({tasks,previews,workflow,pages,verifyAcc
   },
   async start({previewId,owner},confirmOnAdmission=false){
    if(starting||execution)throw Error('RUNNER_ALREADY_ACTIVE');
-   starting=true;let task=null;
+   starting=true;
    try{
     await tasks.ready;
     // Ownership check precedes any navigation or task admission.
@@ -28,25 +50,10 @@ export function createCleanupController({tasks,previews,workflow,pages,verifyAcc
     if(!confirmed)throw Error('CONFIRMATION_REQUIRED');
     const actual=await (resolveRequestedAccount?resolveRequestedAccount(confirmed.preview.accountId):verifyAccount());
     if(actual?.accountId!==confirmed.preview.accountId)throw Error('ACCOUNT_MISMATCH');
-    task=await workflow.start({previewId,activeAccountId:actual.accountId},confirmOnAdmission?{beforeAdmission:()=>previews.confirm({id:previewId,owner})}:{});
-    if(planTask)task=await planTask(task);
-    let profileTarget;
-    if(loadAccount&&task.items?.length>=1&&(!task.locationPlan||task.locationPlan[0]?.kind==='profile')){
-     const personId=task.items[0].personId,account=await loadAccount(actual.accountId),handle=account?.people?.[personId]?.handle;
-     if(!/^[A-Za-z0-9_]{1,15}$/.test(handle||''))throw Error('TARGET_HANDLE_REQUIRED');
-     profileTarget={personId,handle};
-    }
-    await pages.open({id:task.id,accountId:actual.accountId,handle:actual.handle,...(profileTarget?{profileTarget}:{})});
-    const current=await find(task.id);
-    // A stop during page preparation cannot revive the task.
-    if(current?.status!=='running'){await release(task.id);return current;}
-    launch(task.id);return task;
-   }catch(error){
-    if(task){
-     try{await tasks.abort({id:task.id,reason:'EXECUTION_PAGE_UNAVAILABLE',errorCode:error.message});await workflow.recover()}catch(recoveryError){onError(recoveryError)}
-     await release(task.id);
-    }
-    throw error;
+    const task=await workflow.start({previewId,activeAccountId:actual.accountId},confirmOnAdmission?{beforeAdmission:()=>previews.confirm({id:previewId,owner})}:{});
+    // The persisted task is the acknowledgment. Preparing an X page may take
+    // longer than the originating document or its Chrome message channel lives.
+    launch(task,actual);return task;
    }finally{starting=false}
   },
   async stop({id}){

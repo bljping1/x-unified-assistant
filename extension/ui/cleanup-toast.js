@@ -1,4 +1,5 @@
 import {taskOutcome,taskResultRoute} from './task-outcome.js';
+import {requestCleanup} from './cleanup-request.js';
 // A single workspace host survives route changes; no task is started here.
 export function mountCleanupToast({doc=document,api=globalThis.chrome}={}){
  if(!api?.runtime?.id)return {dispose(){}};
@@ -7,7 +8,7 @@ export function mountCleanupToast({doc=document,api=globalThis.chrome}={}){
  host.innerHTML='<div class="cleanup-toast-heading"><strong></strong><a>查看结果</a><button data-dismiss type="button" aria-label="关闭结果提示">×</button></div><p role="status" aria-live="polite"></p><div class="cleanup-toast-footer"><span></span><button data-stop type="button" class="btn secondary">停止整理</button></div>';
  doc.body.append(host);const title=host.querySelector('strong'),summary=host.querySelector('p'),phase=host.querySelector('span'),stop=host.querySelector('[data-stop]'),dismiss=host.querySelector('[data-dismiss]'),link=host.querySelector('a');
  let scanId=null,scanShown=false,active=true,task=null,busy=false,reading=false,timer,watchedId=null,terminalId=null,dismissedId=null;
- const request=async(action,args={})=>{const r=await api.runtime.sendMessage({type:'blue-friends:cleanup-'+action,...args});if(r?.status!=='ok')throw Error(r?.reason||'REQUEST_FAILED');return r.result};
+ const request=(action,args)=>requestCleanup(api,action,args);
  const close=()=>{dismissedId=task?.id;host.hidden=true};dismiss.onclick=close;link.onclick=()=>{if(doc.defaultView?.location.hash===link.hash){const target=doc.querySelector('#cleanup-progress');target?.scrollIntoView({block:'center',behavior:'smooth'});target?.focus({preventScroll:true})}close()};
  async function refresh(){
   if(!active||reading)return;reading=true;

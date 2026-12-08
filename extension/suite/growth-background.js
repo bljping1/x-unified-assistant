@@ -9,6 +9,15 @@ export const GROWTH_FANS_MESSAGE = 'X_SUITE_GROWTH_FANS';
 // 监控账号名单（爆文页里管理）：这些账号的原创不看数字全收进爆文库。
 export const WATCH_KEY = 'x-suite:watch:v1';
 
+// Only use observations from the account currently identified in the X sidebar.
+export async function readLocalHotposts(api, viewer, now) {
+  const owner = G.handle(viewer);
+  if (!owner) return [];
+  const state = (await api.storage.local.get(GROWTH_KEY))[GROWTH_KEY];
+  if (!state?.accounts || !Object.hasOwn(state.accounts, owner)) return [];
+  return G.viral(state, { viewer: owner, days: 1, sort: 'time', limit: 300 }, now).rows;
+}
+
 export function installGrowth(api, { now = Date.now } = {}) {
   let queue = Promise.resolve();
   async function readState() {

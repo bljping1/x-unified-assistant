@@ -1,4 +1,6 @@
 import {mountSourcePicker, explainAI} from './ai-source.js';
+import {X_CHINESE_SEARCH_URL} from './x-hotspots-ui.js';
+import './composer-translation.js';
 // 发帖助手：从国内热点（微博/知乎/百度/抖音）和 X 中文榜挑选题，按「写法」用 AI 写成帖子，
 // 并始终带上「我的风格」。只生成草稿：复制、去 X 发帖页或转卡片都由用户自己完成，绝不自动发布。
 export const STUDIO_STYLES = Object.freeze([
@@ -62,6 +64,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
       .studio-count{margin-left:auto;font-size:13px;color:#64748b}.studio-count[data-over=true]{color:#dc2626;font-weight:700}
       .studio-status{min-height:20px;font-size:13px;color:#475569}.studio-status[data-error=true]{color:#dc2626}
       .studio-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+      .studio-source-links[hidden]{display:none}
       .studio-feed{display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 260px);overflow:auto;padding-right:4px}
       .studio-item{border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;background:#fff}
       .studio-meta{display:flex;gap:6px;align-items:center;font-size:12px;color:#64748b;flex-wrap:wrap}
@@ -75,7 +78,8 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     doc.head.append(css);
   }
   let disposed = false, style = 'mine', length = 'short', topic = null, tab = 'all', busy = false, requestId = null;
-  let feeds = { weibo: [], zhihu: [], baidu: [], douyin: [], x: [], aihot: [] };
+  const feeds = { weibo: [], zhihu: [], baidu: [], douyin: [], x: [], aihot: [] };
+  let xUnavailable = false, aiUnavailable = false;
   const wrap = make('div', 'studio');
   // —— 左：写作区 ——
   const left = make('section', 'panel');
@@ -105,6 +109,7 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   const draftsHead = make('details'); draftsHead.append(make('summary', '', '我的草稿'));
   const drafts = make('div', 'studio-drafts'); draftsHead.append(drafts);
   left.append(styles, hint, lengths, topicBox, notes, genRow, status, output, actions, draftsHead);
+  const translation = globalThis.XSuiteComposerTranslation.mount(output);
   // —— 右：热点流 ——
   const right = make('section', 'panel');
   const head = make('div', 'studio-row'); head.style.margin = '0';
@@ -114,8 +119,15 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   for (const [id, label] of [['all', '全部'], ...STUDIO_SOURCES.map(s => [s.id, s.label])]) {
     const b = make('button', 'studio-chip', label); b.type = 'button'; b.dataset.tab = id; b.onclick = () => { tab = id; paintFeed(); }; tabs.append(b);
   }
-  const feedStatus = make('p', 'muted', '正在读取热点…'), feed = make('div', 'studio-feed');
-  right.append(head, make('p', 'muted', '微博、知乎、百度、抖音来自 NewsNow 公开榜单；X热帖来自 X 中文榜；AI热点来自 aihot.news 公开接口（多源热点 + 精选，个人使用）。'), tabs, feedStatus, feed);
+  const feedStatus = make('p', 'muted studio-feed-status', '正在读取热点…'), feed = make('div', 'studio-feed');
+  feedStatus.setAttribute('role', 'status');
+  const sourceLinks = make('div', 'studio-row studio-source-links');
+  const searchLink = make('a', 'studio-search-link', '在 X 看中文热门');
+  searchLink.href = X_CHINESE_SEARCH_URL; searchLink.target = '_blank'; searchLink.rel = 'noopener noreferrer'; searchLink.hidden = true;
+  const aihotLink = make('a', '', '在 AIHOT 看精选');
+  aihotLink.href = 'https://aihot.news/'; aihotLink.target = '_blank'; aihotLink.rel = 'noopener noreferrer'; aihotLink.hidden = true;
+  sourceLinks.append(searchLink, aihotLink); sourceLinks.hidden = true;
+  right.append(head, make('p', 'muted', '微博、知乎、百度、抖音来自 NewsNow 公开榜单；X热帖来自 X 中文榜；AI热点来自 aihot.news 公开接口（多源热点 + 精选，个人使用）。'), tabs, feedStatus, sourceLinks, feed);
   wrap.append(left, right); root.replaceChildren(wrap);
 
   const say = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
@@ -128,11 +140,12 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     const n = xLength(output.value); count.textContent = `${n} / 280`; count.dataset.over = String(length === 'short' && n > 280);
     count.title = length === 'long' ? '长帖超过 280 需要 X Premium' : 'X 按中文 2、英文 1 计数';
     for (const b of [copy, post, save, card]) b.disabled = !output.value.trim();
+    translation.refresh();
   }
   output.addEventListener('input', paint);
   linkBox.addEventListener('change', () => { if (topic?.url && output.value.trim()) { output.value = withLink(output.value, topic.url, linkBox.checked); paint(); } });
   const toTopic = item => item.kind === 'x'
-    ? { source: 'X热帖', rank: item.rank, title: item.text, extra: `作者：${item.name}（@${item.handle}）${item.views ? `，浏览 ${item.views}` : ''}`, url: item.url }
+    ? { source: item.sourceLabel, rank: item.rank, title: item.text, extra: `作者：${item.name}（@${item.handle}）${item.views ? `，浏览 ${item.views}` : ''}`, url: item.url }
     : item.kind === 'aihot' ? { source: item.sourceLabel, rank: item.rank, title: item.title, extra: [item.summary, item.sourceCount ? `${item.sourceCount} 个来源在讨论` : '', item.origin ? `原始来源：${item.origin}` : ''].filter(Boolean).join('\n'), url: item.url }
     : { source: item.sourceLabel, rank: item.rank, title: item.title, extra: '', url: item.url };
   function itemsFor(id) {
@@ -143,10 +156,13 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
   }
   function paintFeed() {
     for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+    searchLink.hidden = tab !== 'x' && (tab !== 'all' || !xUnavailable);
+    aihotLink.hidden = tab !== 'aihot' && (tab !== 'all' || !aiUnavailable);
+    sourceLinks.hidden = searchLink.hidden && aihotLink.hidden;
     const list = itemsFor(tab).slice(0, 80);
     feed.replaceChildren(...list.map(item => {
       const box = make('article', 'studio-item'), meta = make('div', 'studio-meta');
-      meta.append(make('b', '', item.kind === 'x' ? 'X热帖' : item.sourceLabel), make('span', '', `#${item.rank}`));
+      meta.append(make('b', '', item.sourceLabel), make('span', '', `#${item.rank}`));
       if (item.kind === 'x') meta.append(make('span', '', `@${item.handle}${item.viewsPerHour ? ` · ${Math.round(item.viewsPerHour)}/时` : ''}`));
       if (item.kind === 'aihot') meta.append(make('span', '', [item.category, item.sourceCount ? `${item.sourceCount} 源` : '', item.score != null ? `${item.score} 分` : ''].filter(Boolean).join(' · ')));
       if (item.url) { const a = make('a', '', '打开原文 ↗'); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; meta.append(a); }
@@ -168,18 +184,45 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
       for (const t of d.items || []) if (!seen.has(t.title)) list.push({ ...t, kind: 'aihot', sourceLabel: 'AI精选', origin: t.source });
       feeds.aihot = list.slice(0, 50).map((t, i) => ({ ...t, rank: i + 1 })); }
     if (domestic?.ok) for (const s of domestic.sources || []) if (feeds[s.id]) feeds[s.id] = (s.items || []).slice(0, 50).map(i => ({ ...i, kind: 'cn', sourceLabel: { weibo: '微博热搜', zhihu: '知乎热榜', baidu: '百度热搜', douyin: '抖音热榜' }[s.id] }));
-    if (x?.ok) { const b = x.data?.boards || {}; feeds.x = (b.rate?.length ? b.rate : b.views || []).slice(0, 50).map(i => ({ ...i, kind: 'x' })); }
-    const fails = [domestic?.ok ? null : '国内热点', x?.ok ? null : 'X 热帖', ai?.ok ? null : 'AI热点'].filter(Boolean);
-    feedStatus.textContent = fails.length ? `${fails.join('、')}暂时读取失败，可点刷新重试。` : `已更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })}`;
+    xUnavailable = x?.ok !== true || Boolean(x.data?.error);
+    aiUnavailable = ai?.ok !== true || Boolean(ai.warning);
+    if (x?.ok) {
+      const boards = x.data?.boards;
+      const posts = boards?.rate?.length ? boards.rate : boards?.views || [];
+      if (posts.length || !xUnavailable) feeds.x = posts.slice(0, 50).map(i => ({ ...i, kind: 'x', sourceLabel: x.data.source === 'lanbuzhu' ? 'X热帖 · 蓝不住' : 'X热帖 · X榜单' }));
+    }
+    const issues = [];
+    if (!domestic?.ok) issues.push('国内热点暂时不可用');
+    for (const source of domestic?.sources || []) {
+      if (source.error) issues.push(`${source.label}${source.items?.length ? '获取失败，显示上次缓存' : '暂时不可用'}`);
+    }
+    if (xUnavailable) issues.push(feeds.x.length ? 'X 热帖获取失败，显示上次缓存' : 'X 热帖暂时不可用');
+    if (aiUnavailable) {
+      const reason = ai?.warning || ai?.error;
+      const retry = ai?.retryAt && new Date(ai.retryAt).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+      issues.push([
+        feeds.aihot.length ? 'AI热点获取失败，显示上次缓存' : 'AI热点暂时不可用',
+        reason, retry && `暂停刷新至 ${retry}`,
+      ].filter(Boolean).join(' · '));
+    }
+    feedStatus.textContent = issues.length ? issues.join('。') + '。' :
+      Object.values(feeds).some(list => list.length) ? '已检查热点来源。' : '暂无热点数据，可点刷新。';
     paintFeed();
   }
   async function load(force = false) {
     refresh.disabled = true; feedStatus.textContent = force ? '正在刷新…' : '正在读取热点…';
+    const selected = tab;
     const settle = p => p.then(v => v, e => ({ ok: false, error: e?.message }));
     try {
-      const domestic = force ? await settle(send({ type: 'X_SUITE_HOTSPOTS_REFRESH', ...(['weibo', 'zhihu', 'baidu', 'douyin'].includes(tab) ? { source: tab } : {}), force: true })) : await settle(send({ type: 'X_SUITE_HOTSPOTS_GET' }));
-      const x = force && (tab === 'all' || tab === 'x') ? await settle(send({ type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: true })) : await settle(send({ type: 'X_SUITE_X_HOTSPOTS_GET' }));
-      const ai = await settle(send({ type: force && (tab === 'all' || tab === 'aihot') ? 'X_SUITE_AIHOT_REFRESH' : 'X_SUITE_AIHOT_GET' }));
+      const domesticSource = ['weibo', 'zhihu', 'baidu', 'douyin'].includes(selected);
+      const [domestic, x, ai] = await Promise.all([
+        settle(send(force && (selected === 'all' || domesticSource) ?
+          { type: 'X_SUITE_HOTSPOTS_REFRESH', ...(domesticSource ? { source: selected } : {}), force: true } :
+          { type: 'X_SUITE_HOTSPOTS_GET' })),
+        settle(send(force && (selected === 'all' || selected === 'x') ?
+          { type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: true } : { type: 'X_SUITE_X_HOTSPOTS_GET' })),
+        settle(send({ type: force && (selected === 'all' || selected === 'aihot') ? 'X_SUITE_AIHOT_REFRESH' : 'X_SUITE_AIHOT_GET' })),
+      ]);
       if (!disposed) accept(domestic, x, ai);
     } finally { refresh.disabled = false; }
   }
@@ -213,5 +256,5 @@ export function mountStudio(root, { api = globalThis.chrome } = {}) {
     location.hash = 'creator';
   };
   paint(); void load(); void paintDrafts();
-  return { dispose() { disposed = true; picker.dispose(); if (requestId) void send({ type: 'X_SUITE_AI_CANCEL', requestId }).catch(() => {}); } };
+  return { dispose() { disposed = true; picker.dispose(); translation.dispose(); if (requestId) void send({ type: 'X_SUITE_AI_CANCEL', requestId }).catch(() => {}); } };
 }

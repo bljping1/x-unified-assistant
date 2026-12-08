@@ -154,7 +154,12 @@ export function createCleanupRuntime({api,loadAccount,verifyAccount,db,operation
     }catch{return {status:'unavailable'}}
    }
    if(!CLEANUP_RUNTIME_MESSAGES.has(request?.type))return {status:'failed',reason:'UNKNOWN_MESSAGE'};
-   try{await ready;return await (RECHECK_MESSAGES.has(request.type)?targetMessage:CLEANUP_MESSAGES.has(request.type)?executionMessage:previewMessage)(request,sender)}
+   try{
+    // Status is read-only and its own store waits for restart classification.
+    // It is also used to recover a lost submission receipt during startup.
+    if(!['blue-friends:cleanup-status','blue-friends:cleanup-recheck-status'].includes(request.type))await ready;
+    return await (RECHECK_MESSAGES.has(request.type)?targetMessage:CLEANUP_MESSAGES.has(request.type)?executionMessage:previewMessage)(request,sender)
+   }
    catch(error){return {status:'failed',reason:error.message}}
   }
  };

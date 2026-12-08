@@ -16,7 +16,14 @@
   };
   const send = async message => {
     try { const result = await chrome.runtime.sendMessage(message); if (!result?.ok) throw new Error(result?.error || '助手暂不可用，请刷新页面'); return result; }
-    catch (e) { throw new Error(e?.message || '扩展已更新，请刷新页面'); }
+    catch (error) {
+      const detail = error?.message || '';
+      if (/extension context invalidated/i.test(detail)) throw new Error('扩展已重新加载，请刷新当前 X 页面。');
+      if (/could not establish connection|receiving end does not exist|message (?:port|channel) closed/i.test(detail)) {
+        throw new Error('后台暂未连接。请在 Chrome 右上角打开「X 统一助手」，点「重新加载扩展」，再刷新 X。');
+      }
+      throw new Error(detail || '助手暂不可用，请刷新页面。');
+    }
   };
   function viewer() {
     const href = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');

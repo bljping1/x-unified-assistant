@@ -1,3 +1,5 @@
+export const X_CHINESE_SEARCH_URL = 'https://x.com/search?q=lang%3Azh%20min_faves%3A20%20-filter%3Areplies&src=typed_query&f=top';
+
 const BOARDS = Object.freeze({ rate: '曝光增速榜', views: '总曝光榜' });
 const CATEGORIES = Object.freeze({ ai_coding: 'AI', finance: '财经', growth: '自媒体', none: '未分类' });
 const finiteMetric = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -49,11 +51,14 @@ export function mountXHotspots(root, { api = globalThis.chrome, timers = globalT
   };
   const shell = make('section', 'x-hotspots-view');
   const header = make('header', 'x-hotspots-heading');
-  header.append(make('p', 'eyebrow', '第三方来源 · X榜单'), make('h2', '', 'X 中文榜'),
-    make('p', 'x-hotspots-intro', '第三方来源 X榜单，并非 X 官方榜单，也不代表全站。仅查看原帖，不发送或点赞。'));
+  const sourceLabel = make('p', 'eyebrow');
+  header.append(sourceLabel, make('h2', '', 'X 中文榜'),
+    make('p', 'x-hotspots-intro', '榜单展示第三方收录的 X 中文帖子，可点开查看原帖。'));
   const sourceLink = make('a', 'x-hotspots-source-link', '查看来源 X榜单');
   sourceLink.href = 'https://xbangdan.com/posts/'; sourceLink.target = '_blank'; sourceLink.rel = 'noopener noreferrer';
-  header.append(sourceLink);
+  const searchLink = make('a', 'x-hotspots-source-link', '在 X 看中文热门');
+  searchLink.href = X_CHINESE_SEARCH_URL; searchLink.target = '_blank'; searchLink.rel = 'noopener noreferrer';
+  header.append(sourceLink, make('span', 'x-hotspots-source-link', ' · '), searchLink);
   const controls = make('div', 'x-hotspots-controls');
   const select = (label, aria, options) => {
     const field = make('label', '', label), input = make('select'); input.setAttribute('aria-label', aria);
@@ -90,18 +95,23 @@ export function mountXHotspots(root, { api = globalThis.chrome, timers = globalT
   function render() {
     if (disposed) return;
     const selected = Object.hasOwn(BOARDS, board.value) ? board.value : 'rate';
+    const backup = data.source === 'lanbuzhu', name = backup ? '蓝不住' : 'X榜单';
+    sourceLabel.textContent = backup ? '备用来源 · 蓝不住' : '第三方来源 · X榜单';
+    sourceLink.href = backup ? 'https://lanbuzhu.org/data/posts' : 'https://xbangdan.com/posts/';
+    sourceLink.textContent = `查看来源 ${name}`;
+    board.children[0].textContent = backup ? '热度榜' : BOARDS.rate;
     const items = data.boards[selected];
     const term = keyword.value.trim().toLocaleLowerCase();
     const filtered = items.filter(item => (category.value === 'all' || item.category === category.value) &&
       (!term || `${item.text}\n${item.name}\n${item.handle}`.toLocaleLowerCase().includes(term)));
-    const meta = [make('p', '', `助手取得：${timeText(data.fetchedAt)}`), make('p', '', `来源报告更新：${timeText(data.sourceUpdatedAt)}`)];
+    const meta = [make('p', '', `助手取得：${timeText(data.fetchedAt)}`), make('p', '', backup ? '蓝不住收录账号的近 24 小时热帖，每榜最多 30 条。' : `来源报告更新：${timeText(data.sourceUpdatedAt)}`)];
     if (data.lastAttemptAt) meta.push(make('p', '', `上次尝试获取：${timeText(data.lastAttemptAt)}`));
     meta.push(make('p', 'x-hotspots-cache', data.fetchedAt ? '当前展示助手保存的榜单快照，取得时间不是帖子发布时间。' : '暂无已保存快照，等待取得榜单。'));
     if (data.skippedReason) meta.push(make('p', 'x-hotspots-refresh-note', `刷新提示：${data.skippedReason}`));
     if (data.error) meta.push(make('p', 'x-hotspots-error', `${data.boards.rate.length || data.boards.views.length ? '获取失败，保留旧榜单' : '获取失败，暂无可用榜单'}：${data.error}`));
     metadata.replaceChildren(...meta);
     const excluded = finiteMetric(data.excluded[selected]);
-    summary.textContent = `${BOARDS[selected]}：显示 ${filtered.length} / ${items.length} 条。${excluded == null ? '' : `本榜按 Web3 关键词排除 ${metricText(excluded)} 条。`}保留来源顺序与源排名。`;
+    summary.textContent = `${backup && selected === 'rate' ? '热度榜' : BOARDS[selected]}：显示 ${filtered.length} / ${items.length} 条。${excluded == null ? '' : `本榜按 Web3 关键词排除 ${metricText(excluded)} 条。`}保留来源顺序与源排名。`;
     if (!filtered.length) {
       results.replaceChildren(make('p', 'x-hotspots-empty', items.length ? '没有符合当前赛道或关键词的帖子。' :
         data.error ? '暂时无法取得此榜单，可以稍后刷新重试。' : data.fetchedAt ? '当前榜单暂无可显示的帖子。' : '正在等待榜单快照。'));
@@ -145,6 +155,7 @@ export function mountXHotspots(root, { api = globalThis.chrome, timers = globalT
     const error = typeof incoming.error === 'string' && incoming.error ? incoming.error : null;
     const keepOld = error && !boards.rate.length && !boards.views.length && (data.boards.rate.length || data.boards.views.length);
     data = {
+      source: keepOld ? data.source : incoming.source === 'lanbuzhu' ? 'lanbuzhu' : 'xbangdan',
       boards: keepOld ? data.boards : boards,
       fetchedAt: keepOld ? data.fetchedAt : timestamp(incoming.fetchedAt),
       sourceUpdatedAt: keepOld ? data.sourceUpdatedAt : timestamp(incoming.sourceUpdatedAt),

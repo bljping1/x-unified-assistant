@@ -152,6 +152,11 @@ button[data-single]:disabled{opacity:.65;cursor:wait}
 [data-action-sentinel]{height:1px}
 .relation-actions{position:sticky;top:12px;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;background:#f0f5ff;border:1px solid #dce7fa;border-radius:14px;margin-bottom:10px;transition:border-radius .15s,box-shadow .15s}
 .relation-action-buttons{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.relation-batch,.relation-batch label{display:flex;align-items:center;gap:8px}
+.relation-batch[hidden]{display:none}
+.relation-batch label{font-size:13px;color:var(--muted);white-space:nowrap}
+.relation-batch select{margin:0;font:inherit}
+.relation-batch .btn{white-space:nowrap}
 .relation-actions [data-selection-top]{font-size:13px;color:var(--muted);white-space:nowrap}
 .relation-actions.is-floating{border-radius:32px;box-shadow:0 8px 28px #16366b24;background:#fff}
 .bulk-scope-note{font-size:13px;line-height:1.7;color:var(--muted);margin:10px 0 18px}

@@ -137,9 +137,14 @@ export function mountScanPanel(root,{api=globalThis.chrome,onResults=()=>{},load
  q('[data-window-start]').onclick=()=>void perform('start',{days:'custom',from:new Date(q('[data-from]').value).getTime(),to:new Date(q('[data-to]').value).getTime()});
  const changed=(changes,area)=>{if(area==='local'&&changes[key]){taskRevision++;task=changes[key].newValue??null;render()}};
  api?.storage?.onChanged?.addListener(changed);
- const onFocus=()=>{if(!busy)void refresh()};
+ // Clicking inside the embedded workbench focuses its frame before mouseup.
+ // Refreshing the scan panel then moves the relationship buttons under the pointer.
+ const embeddedWindow=window.parent!==window;
+ const onVisible=()=>{if(!document.hidden&&!busy)void refresh()};
+ const focusTarget=embeddedWindow?document:window;
+ const focusEvent=embeddedWindow?'visibilitychange':'focus';
  const onPermission=()=>void refresh();
- window.addEventListener('focus',onFocus);api?.permissions?.onRemoved?.addListener(onPermission);api?.permissions?.onAdded?.addListener(onPermission);
+ focusTarget.addEventListener(focusEvent,onVisible);api?.permissions?.onRemoved?.addListener(onPermission);api?.permissions?.onAdded?.addListener(onPermission);
  const estimateTimer=setInterval(updateEstimate,1000);
  // Paint the approved neutral state before any asynchronous preference read.
  refreshing=true;render();
@@ -151,5 +156,5 @@ export function mountScanPanel(root,{api=globalThis.chrome,onResults=()=>{},load
   const settings=q('[data-settings]');if(compact)settings.dataset.compactSettings='';else delete settings.dataset.compactSettings;
   if(visible&&(changed||showing)&&!busy&&!refreshing)void refresh();else if(changed)render();else root.hidden=!visible||(hideIdentity&&!initialized)||(hideIdentity&&!requestedProfile()?.accountId&&!['running','paused','interrupted'].includes(task?.status)&&!needsLogin&&!q('[data-scan-action=results]')&&!q('[data-error]').textContent);
  }
- return {ready,refresh,setContext,dispose(){diagnostic.dispose();clearAvatar(q('[data-scan-avatar]'));disposed=true;clearInterval(estimateTimer);version++;api?.storage?.onChanged?.removeListener(changed);window.removeEventListener('focus',onFocus);api?.permissions?.onRemoved?.removeListener(onPermission);api?.permissions?.onAdded?.removeListener(onPermission)}};
+ return {ready,refresh,setContext,dispose(){diagnostic.dispose();clearAvatar(q('[data-scan-avatar]'));disposed=true;clearInterval(estimateTimer);version++;api?.storage?.onChanged?.removeListener(changed);focusTarget.removeEventListener(focusEvent,onVisible);api?.permissions?.onRemoved?.removeListener(onPermission);api?.permissions?.onAdded?.removeListener(onPermission)}};
 }

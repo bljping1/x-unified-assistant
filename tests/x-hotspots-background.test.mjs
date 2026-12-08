@@ -250,14 +250,14 @@ test('ten-minute clock rollback followed by network failure retains cached board
   assert.equal(cached.fetchedAt, original.fetchedAt); assert.equal(cached.sourceUpdatedAt, original.sourceUpdatedAt); assert.equal(cached.lastAttemptAt, original.lastAttemptAt);
   assert.match(cached.error, /时钟回拨/); assert.equal(f.writes.length, writesBefore); assert.deepEqual(f.stored[X_HOTSPOT_KEY], originalStore);
   const failure = (await f.refresh(true)).data;
-  assert.equal(f.calls.length, 2); assert.deepEqual(failure.boards, original.boards); assert.deepEqual(failure.excluded, original.excluded);
+  assert.equal(f.calls.length, 4); assert.deepEqual(failure.boards, original.boards); assert.deepEqual(failure.excluded, original.excluded);
   assert.equal(failure.fetchedAt, original.fetchedAt); assert.equal(failure.sourceUpdatedAt, original.sourceUpdatedAt);
   assert.equal(failure.lastAttemptAt, f.clock()); assert.match(failure.error, /时钟回拨/); assert.match(failure.error, /网络已断开/);
   assert.deepEqual(f.stored[X_HOTSPOT_KEY], failure);
   const preserved = (await f.get()).data; assert.deepEqual(preserved.boards, original.boards); assert.equal(preserved.sourceUpdatedAt, original.sourceUpdatedAt); assert.equal(preserved.fetchedAt, original.fetchedAt);
-  const skipped = (await f.refresh()).data; assert.match(skipped.skippedReason, /3 分钟/); assert.equal(f.calls.length, 2);
-  f.advance(X_MIN_REFRESH_MS - 1); await f.refresh(true); assert.equal(f.calls.length, 2);
-  f.advance(1); const retried = (await f.refresh()).data; assert.equal(f.calls.length, 3); assert.deepEqual(retried.boards, original.boards); assert.equal(retried.lastAttemptAt, f.clock());
+  const skipped = (await f.refresh()).data; assert.match(skipped.skippedReason, /3 分钟/); assert.equal(f.calls.length, 4);
+  f.advance(X_MIN_REFRESH_MS - 1); await f.refresh(true); assert.equal(f.calls.length, 4);
+  f.advance(1); const retried = (await f.refresh()).data; assert.equal(f.calls.length, 7); assert.deepEqual(retried.boards, original.boards); assert.equal(retried.lastAttemptAt, f.clock());
 });
 
 test('rebased clock request window survives MV3 restart while still preserving future-dated old cache', async t => {
@@ -270,7 +270,7 @@ test('rebased clock request window survives MV3 restart while still preserving f
   assert.equal(calls, 0); assert.match(result.data.skippedReason, /3 分钟/); assert.deepEqual(result.data.boards, cache.boards);
   f.advance(X_MIN_REFRESH_MS);
   result = await restarted.message({ type: 'X_SUITE_X_HOTSPOTS_REFRESH', force: false }, contentSender(f));
-  assert.equal(calls, 1); assert.deepEqual(result.data.boards, cache.boards); assert.equal(result.data.fetchedAt, cache.fetchedAt); assert.equal(result.data.sourceUpdatedAt, cache.sourceUpdatedAt);
+  assert.equal(calls, 3); assert.deepEqual(result.data.boards, cache.boards); assert.equal(result.data.fetchedAt, cache.fetchedAt); assert.equal(result.data.sourceUpdatedAt, cache.sourceUpdatedAt);
 });
 
 test('clock rollback never relaxes validation of new remote timestamps or source monotonicity', async () => {
@@ -282,4 +282,47 @@ test('clock rollback never relaxes validation of new remote timestamps or source
   result = (await f.refresh()).data; assert.match(result.error, /更新时间缺失或异常/); assert.deepEqual(result.boards, cache.boards);
   f.advance(X_MIN_REFRESH_MS); updated = (f.clock() - 90000) / 1000;
   result = (await f.refresh()).data; assert.match(result.error, /早于/); assert.deepEqual(result.boards, cache.boards);
+});
+
+test('403 switches both boards together, respects the shared request window and remembers the primary timestamp on recovery', async () => {
+  let mode = 'primary';
+  const row = { id: '777', text: '公开中文内容', created_at: new Date(START - 3600000).toISOString(),
+    views: 999, likes: 1, per_hour: 37, rate: 0.5, account: { handle: 'Writer', name: '作者', track: 'ai' } };
+  const f = fixture({ fetchImpl: async (url, options) => {
+    const u = new URL(url);
+    if (u.hostname === 'xbangdan.com') {
+      if (mode === 'stale') return reply(payload({ updated: (START - 120000) / 1000 }));
+      return mode === 'primary' ? reply(payload()) : reply(null, { ok: false, status: 403 });
+    }
+    assert.equal(u.origin + u.pathname, 'https://lanbuzhu.org/api/open/v1/hot');
+    assert.equal(u.searchParams.get('hours'), '24'); assert.equal(u.searchParams.get('limit'), '30');
+    assert.equal(options.credentials, 'omit'); assert.equal(options.referrerPolicy, 'no-referrer');
+    const sort = u.searchParams.get('sort');
+    if (mode === 'partial' && sort === 'views') return reply({ rows: [] });
+    return reply({ hours: 24, sort, rows: [
+      { ...row, id: '700', account: { ...row.account, track: 'crypto' } },
+      { ...row, id: sort === 'views' ? '888' : '777', url: 'https://example.invalid/' }
+    ] });
+  } });
+  const original = (await f.refresh()).data;
+  assert.equal(f.calls.length, 1);
+  mode = 'blocked'; f.advance(X_MIN_REFRESH_MS);
+  const backup = (await f.refresh()).data;
+  assert.equal(backup.source, 'lanbuzhu'); assert.equal(backup.sourceUpdatedAt, null);
+  assert.equal(backup.primaryUpdatedAt, original.sourceUpdatedAt); assert.equal(backup.error, null);
+  assert.deepEqual(backup.excluded, { rate: 1, views: 1 });
+  const [heat] = backup.boards.rate;
+  assert.deepEqual([heat.rank, heat.category, heat.viewsPerHour, heat.ageHours, heat.url],
+    [2, 'ai_coding', 37, 1.05, 'https://x.com/Writer/status/777']);
+  assert.equal(backup.boards.views[0].id, '888'); assert.deepEqual((await f.get()).data, backup);
+  await f.refresh(true); assert.equal(f.calls.length, 4);
+  mode = 'partial'; f.advance(X_MIN_REFRESH_MS);
+  const retained = (await f.refresh()).data;
+  assert.equal(retained.source, 'lanbuzhu'); assert.match(retained.error, /403.*蓝不住/);
+  assert.equal(retained.fetchedAt, backup.fetchedAt); assert.deepEqual(retained.boards, backup.boards);
+  mode = 'stale'; f.advance(X_MIN_REFRESH_MS);
+  assert.equal((await f.refresh()).data.source, 'lanbuzhu');
+  mode = 'primary'; f.advance(X_MIN_REFRESH_MS);
+  const restored = (await f.refresh()).data;
+  assert.equal(restored.source, 'xbangdan'); assert.deepEqual(restored.boards, original.boards);
 });

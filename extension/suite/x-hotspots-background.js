@@ -13,7 +13,7 @@ const wholeCount = value => Number.isSafeInteger(value) && value >= 0 ? value : 
 const storedTime = value => typeof value === 'number' && Number.isFinite(value) && value > 0 && Number.isFinite(new Date(value).getTime()) ? value : null;
 const time = (value, now) => storedTime(value) !== null && value <= now + 300000 ? value : null;
 const CLOCK_WARNING = '检测到本机时钟回拨，已保留原榜单和时间；请求间隔按当前时钟重新计时';
-const empty = () => ({ boards: { rate: [], views: [] }, excluded: { rate: 0, views: 0 }, fetchedAt: null, sourceUpdatedAt: null, lastAttemptAt: null, error: null });
+const empty = () => ({ source: 'xbangdan', boards: { rate: [], views: [] }, excluded: { rate: 0, views: 0 }, fetchedAt: null, sourceUpdatedAt: null, lastAttemptAt: null, error: null });
 
 function normalizeItem(value, rank, stored = false) {
   const id = value?.id, handle = stored ? value?.handle : value?.h;
@@ -31,10 +31,18 @@ function normalizeItem(value, rank, stored = false) {
 }
 
 export function normalizeXBangdan(payload, fetchedAt) {
+  const next = normalizeBoards(payload, 'X榜单');
+  next.fetchedAt = fetchedAt;
+  next.sourceUpdatedAt = typeof payload.updated === 'number' ? time(payload.updated * 1000, fetchedAt) : null;
+  next.lastAttemptAt = fetchedAt;
+  return next;
+}
+
+function normalizeBoards(payload, label) {
   const next = empty();
-  if (!payload || !Array.isArray(payload.rate) || !Array.isArray(payload.views)) throw new Error('X榜单返回格式异常');
+  if (!payload || !Array.isArray(payload.rate) || !Array.isArray(payload.views)) throw new Error(`${label}返回格式异常`);
   for (const board of ['rate', 'views']) {
-    if (payload[board].length > 1000) throw new Error('X榜单条目数量异常');
+    if (payload[board].length > 1000) throw new Error(`${label}条目数量异常`);
     let valid = 0;
     const seen = new Set();
     for (const [index, value] of payload[board].slice(0, 200).entries()) {
@@ -42,18 +50,45 @@ export function normalizeXBangdan(payload, fetchedAt) {
       if (!item || seen.has(item.id)) continue;
       seen.add(item.id); valid++;
       // Deterministic best-effort topic exclusion; no model or account action.
-      if (WEB3.test(`${value.t} ${value.n ?? ''}`)) { next.excluded[board]++; continue; }
+      if (value.cryptoTrack === true || WEB3.test(`${value.t} ${value.n ?? ''}`)) { next.excluded[board]++; continue; }
       next.boards[board].push(item);
     }
-    if (!valid) throw new Error('X榜单未返回可用推文，已保留上次榜单');
+    if (!valid) throw new Error(`${label}未返回可用推文`);
   }
-  next.fetchedAt = fetchedAt;
-  next.sourceUpdatedAt = typeof payload.updated === 'number' ? time(payload.updated * 1000, fetchedAt) : null;
-  next.lastAttemptAt = fetchedAt;
   return next;
 }
 
-export function installXHotspots(api, { fetchImpl = (...args) => globalThis.fetch(...args), now = Date.now, timeoutMs = 12000 } = {}) {
+const HOUR_MS = 3600000;
+function lanbuzhuRows(payload, sort, fetchedAt) {
+  if (payload?.hours !== 24 || payload.sort !== sort || !Array.isArray(payload.rows) || payload.rows.length > 30) {
+    throw new Error('蓝不住返回格式异常');
+  }
+  const categories = { ai: 'ai_coding', finance: 'finance', media: 'growth' };
+  return payload.rows.map(row => {
+    const account = row?.account, published = Date.parse(row?.created_at);
+    return { id: row?.id, h: account?.handle, n: account?.name, t: row?.text || row?.art_title,
+      v: row?.views, r: row?.per_hour, l: row?.likes, c: categories[account?.track],
+      cryptoTrack: account?.track === 'crypto', age: Number.isFinite(published) && published <= fetchedAt ? (fetchedAt - published) / HOUR_MS : null };
+  });
+}
+function localSnapshot(rows, now) {
+  const candidates = rows.filter(row => row.t >= now - 24 * HOUR_MS && row.t <= row.seen &&
+    row.seen <= now && wholeCount(row.views) > 0 && /\p{Script=Han}.*\p{Script=Han}/su.test(row.text) &&
+    !WEB3.test(`${row.text} ${row.name ?? ''}`));
+  if (!candidates.length) return null;
+  const observedAt = Math.max(...candidates.map(row => row.seen));
+  const posts = candidates.map(row => ({
+    id: row.id, h: row.handle, n: row.name, t: row.text, v: row.views, l: row.likes,
+    r: row.burst, age: (observedAt - row.t) / HOUR_MS,
+  }));
+  const rankBy = metric => [...posts].sort((left, right) => right[metric] - left[metric] || left.age - right.age)
+    .slice(0, 200).map((post, index) => normalizeItem(post, index + 1)).filter(Boolean);
+  const boards = { rate: rankBy('r'), views: rankBy('v') };
+  if (!boards.views.length) return null;
+  return { boards, source: 'local', sourceUpdatedAt: observedAt, local: true };
+}
+
+export function installXHotspots(api, { fetchImpl = (...args) => globalThis.fetch(...args), now = Date.now, timeoutMs = 12000, readLocal } = {}) {
   const trusted = new URL(api.runtime.getURL('suite/index.html'));
   const xOrigins = new Set(['https://x.com', 'https://twitter.com']);
   let pending;
@@ -68,11 +103,33 @@ export function installXHotspots(api, { fetchImpl = (...args) => globalThis.fetc
       return !tabUrl.username && !tabUrl.password && xOrigins.has(tabUrl.origin) && url.origin === tabUrl.origin;
     } catch { return false; }
   }
+  // A single deadline covers each provider's headers, bodies and concurrent boards.
+  async function fetchBoards(label, urls) {
+    const controller = new AbortController();
+    let timer;
+    async function fetchJSON(url) {
+      const response = await fetchImpl(url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error', signal: controller.signal, headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(`${label}请求失败（HTTP ${response.status}）`);
+      const body = await response.text();
+      if (body.length > 2 * 1024 * 1024) throw new Error(`${label}返回内容过大`);
+      try { return JSON.parse(body); } catch { throw new Error(`${label}返回的内容不是有效 JSON`); }
+    }
+    try {
+      return await Promise.race([Promise.all(urls.map(fetchJSON)), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label}请求超时`)), timeoutMs);
+      })]);
+    } finally { clearTimeout(timer); controller.abort(); }
+  }
   async function read() {
     const saved = (await api.storage.local.get(X_HOTSPOT_KEY))[X_HOTSPOT_KEY];
     if (!saved) return empty();
     try {
       const current = now(), result = { ...empty(), fetchedAt: storedTime(saved.fetchedAt), sourceUpdatedAt: storedTime(saved.sourceUpdatedAt), lastAttemptAt: storedTime(saved.lastAttemptAt), error: typeof saved.error === 'string' ? saved.error.slice(0, 300) : null };
+      if (saved.source === 'lanbuzhu') {
+        result.source = 'lanbuzhu';
+        result.primaryUpdatedAt = storedTime(saved.primaryUpdatedAt);
+        result.sourceUpdatedAt = null;
+      }
       for (const board of ['rate', 'views']) {
         if (!Array.isArray(saved.boards?.[board])) throw new Error('invalid cache');
         result.boards[board] = saved.boards[board].slice(0, 200).map(item => normalizeItem(item, item?.rank, true)).filter(Boolean).filter(item => !WEB3.test(`${item.text} ${item.name}`));
@@ -98,29 +155,32 @@ export function installXHotspots(api, { fetchImpl = (...args) => globalThis.fetc
       // Persist the request window before I/O so a restarted MV3 worker cannot
       // immediately repeat an in-flight request. GET continues to expose old data.
       await api.storage.local.set({ [X_HOTSPOT_KEY]: { ...previous, lastAttemptAt: startedAt } });
-      const controller = new AbortController();
-      let timer, next;
+      let next;
+      const primaryTime = previous.source === 'lanbuzhu' ? previous.primaryUpdatedAt : previous.sourceUpdatedAt;
       try {
-        const payload = await Promise.race([
-          (async () => {
-            // Match the source site's cache-busting query; the endpoint and
-            // timestamp come from this worker, never from a page's message.
-            const response = await fetchImpl(`https://xbangdan.com/hot.json?t=${startedAt}`, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error', signal: controller.signal, headers: { Accept: 'application/json' } });
-            if (!response.ok) throw new Error(`X榜单请求失败（HTTP ${response.status}），可稍后重试或查看来源网站`);
-            const body = await response.text();
-            if (body.length > 2 * 1024 * 1024) throw new Error('X榜单返回内容过大');
-            try { return JSON.parse(body); } catch { throw new Error('X榜单返回的内容不是有效 JSON'); }
-          })(),
-          new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('X榜单请求超时，请稍后重试')); }, timeoutMs); }),
-        ]);
+        const [payload] = await fetchBoards('X榜单', [`https://xbangdan.com/hot.json?t=${startedAt}`]);
         next = normalizeXBangdan(payload, now());
-        if (previous.sourceUpdatedAt !== null) {
-          if (next.sourceUpdatedAt === null) throw new Error('X榜单来源更新时间缺失或异常，已保留上次可核实的榜单');
-          if (next.sourceUpdatedAt < previous.sourceUpdatedAt) throw new Error('X榜单来源时间早于本机已有快照，已保留较新的榜单');
+        if (primaryTime != null) {
+          if (next.sourceUpdatedAt === null) throw new Error('X榜单来源更新时间缺失或异常');
+          if (next.sourceUpdatedAt < primaryTime) throw new Error('X榜单来源时间早于本机已有快照');
         }
-        next.lastAttemptAt = startedAt;
-      } catch (error) { next = { ...previous, lastAttemptAt: startedAt, error: [clockRebased ? CLOCK_WARNING : null, String(error?.message || '网络连接失败')].filter(Boolean).join('；').slice(0, 300) }; }
-      finally { clearTimeout(timer); }
+      } catch (primaryError) {
+        try {
+          const endpoint = 'https://lanbuzhu.org/api/open/v1/hot?hours=24&limit=30&sort=';
+          const [heat, views] = await fetchBoards('蓝不住', [endpoint + 'heat', endpoint + 'views']);
+          const fetchedAt = now();
+          next = normalizeBoards({ rate: lanbuzhuRows(heat, 'heat', fetchedAt), views: lanbuzhuRows(views, 'views', fetchedAt) }, '蓝不住');
+          Object.assign(next, { source: 'lanbuzhu', fetchedAt, primaryUpdatedAt: primaryTime });
+        } catch (backupError) {
+          const describe = (label, error) => {
+            const detail = String(error?.message || '网络连接失败').slice(0, 110);
+            return detail.startsWith(label) ? detail : `${label}：${detail}`;
+          };
+          const error = [clockRebased ? CLOCK_WARNING : null, describe('X榜单', primaryError), describe('蓝不住', backupError)].filter(Boolean).join('；');
+          next = { ...previous, error };
+        }
+      }
+      next.lastAttemptAt = startedAt;
       await api.storage.local.set({ [X_HOTSPOT_KEY]: next });
       return next;
     })();
@@ -130,9 +190,19 @@ export function installXHotspots(api, { fetchImpl = (...args) => globalThis.fetc
   async function process(request, sender) {
     if (!isTrustedSender(sender)) throw new Error('X榜单请求只能从助手页面或 X 顶层页面发起');
     if (!TYPES.has(request?.type)) throw new Error('不支持的 X榜单操作');
-    if (request.type === 'X_SUITE_X_HOTSPOTS_GET') return { ok: true, data: await read() };
-    if (request.force !== undefined && typeof request.force !== 'boolean') throw new Error('刷新参数不合法');
-    return { ok: true, data: await refresh(request.force === true) };
+    const get = request.type === 'X_SUITE_X_HOTSPOTS_GET';
+    if (!get && request.force !== undefined && typeof request.force !== 'boolean') throw new Error('刷新参数不合法');
+    const data = await (get ? read() : refresh(request.force === true));
+    // Scope the fallback to the identified X tab, and keep it out of the shared upstream cache.
+    if (readLocal && data.error && sender.tab && new URL(sender.url).origin === 'https://x.com' &&
+        typeof request.viewer === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(request.viewer)) {
+      const at = now();
+      try {
+        const local = localSnapshot(await readLocal(request.viewer, at), at);
+        if (local) return { ok: true, data: { ...data, ...local } };
+      } catch { /* If local observations are unreadable, keep the upstream snapshot. */ }
+    }
+    return { ok: true, data };
   }
   const message = (request, sender) => process(request, sender).catch(error => ({ ok: false, error: error.message }));
   const listener = (request, sender, respond) => { if (!TYPES.has(request?.type)) return false; message(request, sender).then(respond); return true; };

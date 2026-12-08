@@ -23,10 +23,15 @@ export function createCleanupPreviews(storage,{loadAccount,verifyAccount,resolve
  }
  function owned(records,id,owner){const r=records[id];if(!r||r.owner!==ownerId(owner))fail('PREVIEW_NOT_FOUND');return r}
  return {
-  create:({accountId,selectedIds,owner,action,sourceTaskId})=>serial(async()=>{
-   ownerId(owner);const account=await accountFor(accountId);
+  async create({accountId,selectedIds,owner,action,sourceTaskId}){
+   ownerId(owner);
+   // Task admission and execution can hold the task queue while reading a
+   // confirmation. Never hold the preview queue while waiting for that queue.
+   const ledger=sourceTaskId?await loadTasks():null;
+   return serial(async()=>{
+   const account=await accountFor(accountId);
    if(sourceTaskId){
-    const ledger=await loadTasks(),source=ledger.tasks.find(t=>t.id===sourceTaskId);
+    const source=ledger.tasks.find(t=>t.id===sourceTaskId);
     if(source?.accountId!==accountId||source.preview?.instanceId!==account.instanceId)fail('CONTINUATION_UNAVAILABLE');
     action=source.preview.action==='follow-back'?'follow-back':'unfollow-selected';
     const eligible=new Set(action==='follow-back'?selectFollowBackCandidates(account):selectManagedUnfollowCandidates(account,now()));
@@ -42,7 +47,8 @@ export function createCleanupPreviews(storage,{loadAccount,verifyAccount,resolve
    for(const record of Object.values(records))if(record.owner===owner){record.confirmed=false;record.preview.status='cancelled'}
    records[preview.id]={owner,preview,confirmed:false};await write(records);
    return structuredClone(preview);
-  }),
+   });
+  },
   loadOwnedPreview: ({id,owner})=>serial(async()=>{
    const record=owned(await read(),id,owner);await validate(record);
    return {preview:structuredClone(record.preview),confirmed:record.confirmed};

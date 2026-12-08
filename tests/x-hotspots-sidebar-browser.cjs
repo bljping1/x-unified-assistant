@@ -21,13 +21,21 @@ const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'x-sidebar-profile-'));
   await fs.copyFile(path.join(root, 'extension/suite/x-hotspots-sidebar.js'), path.join(fixture, 'sidebar.js'));
   await fs.copyFile(path.join(root, 'extension/suite/x-hotspots-background.js'), path.join(fixture, 'background.js'));
+  for (const name of ['growth-background.js', 'growth-core.js']) await fs.copyFile(path.join(root, 'extension/suite', name), path.join(fixture, name));
   await fs.writeFile(path.join(fixture, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'X sidebar isolated regression', version: '1.0.0', permissions: ['storage'], background: { service_worker: 'worker.js', type: 'module' }, content_scripts: [{ matches: ['https://x.com/*', 'https://twitter.com/*'], js: ['sidebar.js'], run_at: 'document_idle' }] }));
   await fs.writeFile(path.join(fixture, 'worker.js'), `import {installXHotspots} from './background.js';
-globalThis.__messages=[];globalThis.__fetches=0;globalThis.__fail=false;globalThis.__now=null;
+import {readLocalHotposts} from './growth-background.js';
+globalThis.__messages=[];globalThis.__fetches=0;globalThis.__fail=false;globalThis.__backup=false;globalThis.__now=null;
 const posts=Array.from({length:30},(_,i)=>({id:String(1000+i),h:'fixture'+i,n:i===0?'<img src=x onerror=window.__pwned=1>':'作者 '+(i+1),t:i===0?'<script>window.__pwned=1</script> AI 内容安全测试，全部远端文字必须作为文本显示。':'这是第 '+(i+1)+' 条中文观察，保留源排名与简短摘要，供侧栏阅读布局回归。',v:80000-i*1700,r:9000-i*160,l:i*12,age:i===29?null:(i%12)/2,c:['ai_coding','finance','growth'][i%3]}));
 globalThis.__payload={rate:posts,views:[...posts].reverse(),updated:Math.floor(Date.now()/1000)-1800};
 chrome.runtime.onMessage.addListener(request=>{__messages.push(structuredClone(request));return false});
-installXHotspots(chrome,{now:()=>__now??Date.now(),fetchImpl:async url=>{const parsed=new URL(url);if(parsed.origin!=='https://xbangdan.com'||parsed.pathname!=='/hot.json'||(parsed.searchParams.has('t')&&!/^\\d+$/.test(parsed.searchParams.get('t'))))throw Error('unexpected source URL');__fetches++;if(__fail)throw Error('模拟来源离线');return {ok:true,text:async()=>JSON.stringify(__payload)}}});`);
+installXHotspots(chrome,{readLocal:(viewer,at)=>readLocalHotposts(chrome,viewer,at),now:()=>__now??Date.now(),fetchImpl:async url=>{const parsed=new URL(url);
+  if(parsed.origin==='https://lanbuzhu.org' && parsed.pathname==='/api/open/v1/hot'){
+    if(!__backup)return {ok:false,status:503};
+    const sort=parsed.searchParams.get('sort');
+    return {ok:true,text:async()=>JSON.stringify({sort,hours:24,rows:[{id:'980',text:'备用来源中文帖子',account:{handle:'Backup',track:'ai'},created_at:new Date(Date.now()-3600000).toISOString(),views:100,per_hour:25}]})};
+  }
+  if(parsed.origin!=='https://xbangdan.com'||parsed.pathname!=='/hot.json'||(parsed.searchParams.has('t')&&!/^\\d+$/.test(parsed.searchParams.get('t'))))throw Error('unexpected source URL');__fetches++;if(__fail===403)return {ok:false,status:403};if(__fail)throw Error('模拟来源离线');return {ok:true,text:async()=>JSON.stringify(__payload)}}});`);
   const context = await chromium.launchPersistentContext(profile, { executablePath, headless: true, viewport: { width: 1440, height: 1100 }, args: [`--disable-extensions-except=${fixture}`, `--load-extension=${fixture}`, '--disable-background-networking', '--disable-component-update', '--no-first-run'] });
   const results = [], screenshots = [], errors = [];
   try {
@@ -43,6 +51,24 @@ installXHotspots(chrome,{now:()=>__now??Date.now(),fetchImpl:async url=>{const p
     assert.equal(await host().count(), 1);
     assert.equal(await page.locator('#legacy-addon-card').innerText(), '其他插件的旧榜单（保留）');
     assert.equal(await page.evaluate(() => { const host = document.querySelector('#x-suite-x-hotspots-sidebar'), search = document.querySelector('.search-wrapper'), legacy = document.querySelector('#legacy-addon-card'); return search.nextElementSibling === host && !!(host.compareDocumentPosition(legacy) & Node.DOCUMENT_POSITION_FOLLOWING); }), true);
+    // Tutti keeps its own card directly below search whenever siblings change.
+    const contest = await page.evaluate(async () => {
+      const search = document.querySelector('.search-wrapper');
+      const board = document.querySelector('#x-suite-x-hotspots-sidebar');
+      const peer = document.createElement('peacetech-tutti-sidebar');
+      search.after(peer);
+      let repairs = 0;
+      const observer = new MutationObserver(() => {
+        if (search.nextElementSibling !== peer) { repairs++; search.after(peer); }
+      });
+      observer.observe(search.parentElement, {childList:true});
+      try {
+        await new Promise(resolve => setTimeout(resolve, 1050));
+        return {repairs, peerFirst:search.nextElementSibling === peer, boardStable:peer.nextElementSibling === board};
+      } finally { observer.disconnect(); peer.remove(); }
+    });
+    assert.deepEqual(contest, {repairs:0, peerFirst:true, boardStable:true}, 'sidebar widgets must settle without competing for the first slot');
+    results.push('PASS Tutti remains directly below search with zero reorder attempts across multiple observer cycles');
     assert.match(await host().evaluate(node => getComputedStyle(node).fontFamily), /system|BlinkMac|Segoe/);
     assert.ok(await host().locator('.xhs-item').count() > 20);
     assert.equal(await host().locator('img,script').count(), 0); assert.equal(await page.evaluate(() => window.__pwned), undefined);
@@ -237,6 +263,71 @@ installXHotspots(chrome,{now:()=>__now??Date.now(),fetchImpl:async url=>{const p
     const liveShot=path.join(output,'固定搜索与隐藏直播.png');await coexist.screenshot({path:liveShot});screenshots.push(liveShot);
     results.push('PASS only the sidebar Live on X module is hidden; recycled heading, narrow-screen unmount and reattach restore exact prior display');
     await coexist.close();
+    await worker.evaluate(async () => {
+      __fail = 403;
+      const now = Date.now(), hour = 3600000;
+      const [cacheKey, growthKey] = ['xSuite.hotspots.xbangdan.v1', 'xSuite.growth.v1'];
+      const cached = (await chrome.storage.local.get(cacheKey))[cacheKey];
+      const previous = now - 3 * 24 * hour;
+      const old = { ...cached, sourceUpdatedAt: previous, fetchedAt: previous, lastAttemptAt: previous };
+      const account = (author, posts) => ({ meId: '9', users: { '1': { handle: author, name: author } }, posts });
+      const post = (text, views, age) => ({ a: '1', x: text, t: now - age * hour, s: now - 0.1 * hour, v: views, l: 50 });
+      await chrome.storage.local.set({ [cacheKey]: old, [growthKey]: { version: 1, accounts: {
+        reader: account('sample_author', {
+          '901': post('近期中文帖子，曝光速度更高', 7500, 1),
+          '902': post('较早中文帖子，累计曝光更高', 12000, 5),
+          '903': post('过期中文帖子', 30000, 25),
+          '904': post('讨论 Web3 的中文帖子', 50000, 1),
+        }),
+        second: account('second_author', { '905': post('第二个账号曾看到的中文帖子', 5500, 2) }),
+      } } });
+    });
+    const fallback = await context.newPage();
+    fallback.on('pageerror', error => errors.push(error.message));
+    await fallback.goto('https://x.com/home');
+    const fallbackHost = fallback.locator(SIDEBAR);
+    await fallback.evaluate(() => {
+      const link = document.createElement('a');
+      link.dataset.testid = 'AppTabBar_Profile_Link'; link.href = '/reader'; document.body.prepend(link);
+    });
+    const source = fallbackHost.locator('.xhs-source-time');
+    await fallback.waitForFunction(() => document.querySelector('#x-suite-x-hotspots-sidebar').shadowRoot.querySelector('.xhs-source-time').textContent.includes('本机观察'));
+    const order = () => fallbackHost.locator('.xhs-item').evaluateAll(rows => rows.map(row => row.dataset.id));
+    assert.deepEqual(await order(), ['901', '902']);
+    await fallbackHost.getByRole('button', { name: '热帖榜', exact: true }).click();
+    assert.deepEqual(await order(), ['902', '901']);
+    await fallbackHost.getByRole('button', { name: '3小时', exact: true }).click();
+    assert.deepEqual(await order(), ['901']);
+    assert.equal(await fallbackHost.getByRole('link', { name: /在 X 看中文热门/ }).isVisible(), true);
+    const cache = await worker.evaluate(async () => (await chrome.storage.local.get('xSuite.hotspots.xbangdan.v1'))['xSuite.hotspots.xbangdan.v1']);
+    assert.match(cache.error, /HTTP 403/);
+    assert.ok(cache.boards.rate.some(row => row.id === '1000'));
+    assert.equal(cache.local, undefined);
+    await fallback.evaluate(() => { document.querySelector('[data-testid="AppTabBar_Profile_Link"]').href = '/second'; });
+    await fallbackHost.locator('.xhs-item[data-id="905"]').waitFor();
+    assert.deepEqual(await order(), ['905']);
+    await fallback.evaluate(() => { document.querySelector('[data-testid="AppTabBar_Profile_Link"]').href = '/no_sample'; });
+    await fallbackHost.getByText(/旧快照的3小时窗口/).waitFor();
+    assert.ok((await order()).includes('1000'));
+    assert.ok(!(await order()).includes('905'));
+    await fallback.evaluate(() => { document.querySelector('[data-testid="AppTabBar_Profile_Link"]').href = '/reader'; });
+    await fallbackHost.locator('.xhs-item[data-id="901"]').waitFor();
+    await worker.evaluate(() => { __backup = true; });
+    await expire();
+    await fallbackHost.getByRole('button', { name: '刷新X中文榜' }).click();
+    await fallbackHost.getByRole('button', { name: '热度榜', exact: true }).waitFor();
+    assert.match(await source.innerText(), /来源：蓝不住/);
+    assert.equal(await fallbackHost.getByRole('link', { name: /完整榜单/ }).getAttribute('href'), 'https://lanbuzhu.org/data/posts');
+    assert.deepEqual(await order(), ['980']);
+    assert.equal(await fallbackHost.getByRole('link', { name: /话题原站/ }).count(), 0);
+    await worker.evaluate(() => { __fail = false; });
+    await expire();
+    await fallbackHost.getByRole('button', { name: '刷新X中文榜' }).click();
+    await fallback.waitForFunction(() => document.querySelector('#x-suite-x-hotspots-sidebar').shadowRoot.querySelector('.xhs-source-time').textContent.includes('来源：X榜单'));
+    assert.match(await source.innerText(), /来源：X榜单/);
+    assert.equal(await fallbackHost.getByRole('link', { name: /在 X 看中文热门/ }).isVisible(), false);
+    results.push('PASS two failed sources use current-account observations or a labeled historical snapshot; backup heat ranking and links appear on recovery, then the primary regains priority');
+    await fallback.close();
     assert.deepEqual(errors, []);
     const record = { status: 'PASS', realAccount: false, network: 'Synthetic X pages only; actual extension backend with injected mock fetch; no real account/API writes.', results, screenshots, errors };
     await fs.writeFile(path.join(output, 'results.json'), JSON.stringify(record, null, 2)); console.log(JSON.stringify(record, null, 2));

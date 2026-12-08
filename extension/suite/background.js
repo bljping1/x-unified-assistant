@@ -6,12 +6,12 @@ import {installXHotspots} from './x-hotspots-background.js';
 installAI(chrome);
 installReader(chrome);
 installHotspots(chrome);
-installXHotspots(chrome);
+installXHotspots(chrome, { readLocal: (viewer, at) => readLocalHotposts(chrome, viewer, at) });
 
 import {installInteractions} from './interactions-background.js';
 installInteractions(chrome);
 
-import {installGrowth} from './growth-background.js';
+import {installGrowth, readLocalHotposts} from './growth-background.js';
 installGrowth(chrome);
 
 import {installAihot} from './aihot-background.js';

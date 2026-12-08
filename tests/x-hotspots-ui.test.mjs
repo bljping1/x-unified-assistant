@@ -104,7 +104,7 @@ test('cached posts keep source order and ranks, remote content is plain text, mi
   assert.match(rows[1].querySelector('.x-hotspot-age').textContent, /未知（快照）/);
   assert.equal(rows[0].querySelectorAll('dd')[2].textContent, '0');
   assert.match(rows[0].querySelector('.x-hotspot-age').textContent, /约 1.5 小时（快照）/);
-  assert.match(root.querySelector('.x-hotspots-intro').textContent, /并非 X 官方榜单，也不代表全站/);
+  assert.match(root.querySelector('.x-hotspots-intro').textContent, /第三方收录的 X 中文帖子/);
   assert.match(root.querySelector('.x-hotspots-note').textContent, /24 小时.*第三方.*3 分钟.*源排名可能不连续/);
   assert.equal(root.querySelector('.x-hotspots-source-link').href, 'https://xbangdan.com/posts/');
   view.dispose(); pending.resolve(reply(snapshot())); await settle();
@@ -165,4 +165,17 @@ for (const phase of ['get', 'refresh']) test(`dispose during ${phase} prevents f
   for (const selector of ['[aria-label="X榜单类型"]', '[aria-label="X榜单赛道"]', '[aria-label="筛选X热点关键词"]', '.x-hotspots-refresh']) {
     assert.equal([...root.querySelector(selector).listeners.values()].reduce((total, set) => total + set.size, 0), 0);
   }
+});
+
+test('backup attribution, website and heat order stay with a retained snapshot after a failed check', async () => {
+  const root = dom();
+  const backup = snapshot({ source: 'lanbuzhu', sourceUpdatedAt: null });
+  const api = { runtime: { sendMessage: async message => reply(message.type.endsWith('_GET') ? backup :
+    snapshot({ boards: { rate: [], views: [] }, error: '两个来源暂时离线' })) } };
+  const view = mountXHotspots(root, { api }); await settle();
+  assert.equal(root.querySelector('.x-hotspots-source-link').href, 'https://lanbuzhu.org/data/posts');
+  assert.match(root.querySelector('.eyebrow').textContent, /蓝不住/);
+  assert.match(root.querySelector('.x-hotspots-summary').textContent, /热度榜/);
+  assert.match(root.querySelector('.x-hotspots-error').textContent, /保留旧榜单/);
+  view.dispose();
 });

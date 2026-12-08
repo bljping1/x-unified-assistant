@@ -2,13 +2,14 @@
 const { chromium } = require('playwright');
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..'), output = process.env.X_SUITE_TEST_ARTIFACTS || path.resolve(root, '../../work/post-speed/browser');
-const created = new Date(Date.now() - 3600000).toISOString();
+const now = Date.now(), created = new Date(now - 3600000).toISOString();
 const post = (id, views, extra = '') => `<article data-testid="tweet" id="p${id}"><div class="avatar">头像</div><div class="content"><div class="header"><div data-testid="User-Name"><a href="/writer">合成作者 @writer</a></div><a href="/writer/status/${id}"><time datetime="${created}">1h</time></a><span>···</span></div><div data-testid="tweetText">这是用于验证流速的小型帖子。${extra}</div><div role="group"><button>回复</button><a href="/writer/status/${id}/analytics" ${views === null ? '' : `aria-label="${views} Views. View post analytics"`}>${views ?? ''}</a></div></div></article>`;
 const html = `<!doctype html><html><meta charset="utf-8"><style>body{margin:0;font:15px/1.5 system-ui}main{max-width:600px;margin:auto}article{display:flex;gap:8px;padding:12px;border:1px solid #ddd}.avatar{flex:0 0 34px}.content{flex:1;min-width:0;display:flex;flex-direction:column}.header{display:flex;align-items:center;gap:8px;min-width:0}[data-testid=User-Name]{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}a{color:inherit;text-decoration:none}button{font:inherit}[role=group]{display:flex;gap:16px;margin-top:8px}</style><body><main>${post('10',1200)}${post('20',null,`<div data-testid="quoteTweet" role="link">${post('99',99999)}</div>`)}${post('30',0)}</main></body></html>`;
 (async()=>{
  await fs.mkdir(output,{recursive:true});const fixture=await fs.mkdtemp(path.join(output,'extension-')),profile=await fs.mkdtemp(path.join(output,'profile-'));
  for(const name of ['post-speed-core.js','post-speed-content.js','post-speed.css'])await fs.copyFile(path.join(root,'extension/suite',name),path.join(fixture,name));
- await fs.writeFile(path.join(fixture,'manifest.json'),JSON.stringify({manifest_version:3,name:'Speed UI fixture',version:'1.0.0',content_scripts:[{matches:['https://x.com/*'],js:['post-speed-core.js','post-speed-content.js'],css:['post-speed.css'],run_at:'document_idle'}]}));
+ await fs.writeFile(path.join(fixture,'test-clock.js'),`Date.now = () => ${now};`);
+ await fs.writeFile(path.join(fixture,'manifest.json'),JSON.stringify({manifest_version:3,name:'Speed UI fixture',version:'1.0.0',content_scripts:[{matches:['https://x.com/*'],js:['test-clock.js','post-speed-core.js','post-speed-content.js'],css:['post-speed.css'],run_at:'document_idle'}]}));
  const context=await chromium.launchPersistentContext(profile,{executablePath:process.env.X_SUITE_BROWSER||'/Users/canghai/Library/Caches/ms-playwright/chromium-1223/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',headless:true,viewport:{width:1000,height:900},args:[`--disable-extensions-except=${fixture}`,`--load-extension=${fixture}`,'--disable-background-networking']});
  const results=[],errors=[],requests=[];let page;
  try{
@@ -22,8 +23,8 @@ const html = `<!doctype html><html><meta charset="utf-8"><style>body{margin:0;fo
   await page.waitForTimeout(250);assert.equal(await badge.innerText(),'爆热 12k/h');
   await page.locator('#p10 a[href$="analytics"]').evaluate(n=>{n.firstChild.data='500'});
   await page.waitForFunction(()=>document.querySelector('#p10 .xsv-badge')?.textContent==='流速 500/h');results.push('PASS live aria-label and text-node changes, localized compact counts, existing badge recolors without reload');
-  await page.locator('#p10 time').evaluate(n=>n.setAttribute('datetime',new Date(Date.now()+10000).toISOString()));await page.waitForFunction(()=>!document.querySelector('#p10 .xsv-badge'));
-  await page.locator('#p10 time').evaluate(n=>n.setAttribute('datetime',new Date().toISOString()));await page.waitForFunction(()=>document.querySelector('#p10 .xsv-badge')?.textContent==='流速 · 刚发布');
+  await page.locator('#p10 time').evaluate((n,time)=>n.setAttribute('datetime',time),new Date(now+10000).toISOString());await page.waitForFunction(()=>!document.querySelector('#p10 .xsv-badge'));
+  await page.locator('#p10 time').evaluate((n,time)=>n.setAttribute('datetime',time),new Date(now).toISOString());await page.waitForFunction(()=>document.querySelector('#p10 .xsv-badge')?.textContent==='流速 · 刚发布');
   await page.locator('#p10 time').evaluate((n,created)=>n.setAttribute('datetime',created),created);await page.waitForFunction(()=>document.querySelector('#p10 .xsv-badge')?.textContent==='流速 500/h');results.push('PASS invalid/future timing hides badge and first-minute window is pending rather than inflated');
   for(const width of [1000,390,320]){await page.setViewportSize({width,height:900});await page.waitForTimeout(150);const box=await badge.evaluate(n=>({height:n.getBoundingClientRect().height,right:n.getBoundingClientRect().right,article:n.closest('article').getBoundingClientRect().right}));assert.equal(box.height,22);assert.ok(box.right<=box.article);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await badge.focus();assert.equal(await badge.evaluate(n=>document.activeElement===n),true);await page.screenshot({path:path.join(output,`流速-${width}.png`),fullPage:true})}
   results.push('PASS 1000/390/320px layout, 22px pill, keyboard focus and accessible description without horizontal overflow');

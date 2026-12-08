@@ -1,4 +1,5 @@
 import '../../suite/background.js';
+import '../../translation/background.js';
 import {createControlRuntime} from '../control/runtime.js';
 import {createInlineFavorites,installInlineRegistration,INLINE_MESSAGES} from './inline-favorites.js';
 import {createConnectionPages} from './connection-page.js';
@@ -62,7 +63,9 @@ chrome.tabs.onRemoved.addListener(id=>guard(cleanupRuntime.pages.onRemoved(id)))
 chrome.tabs.onUpdated.addListener((id,change)=>guard(cleanupRuntime.pages.onUpdated(id,change)));
 chrome.runtime.onMessage.addListener((request,sender,sendResponse)=>{
  if(!CLEANUP_RUNTIME_MESSAGES.has(request?.type))return false;
- cleanupRuntime.message(request,sender).then(sendResponse);
+ cleanupRuntime.message(request,sender).then(sendResponse,()=>{
+  sendResponse({status:'failed',reason:'CLEANUP_BACKGROUND_FAILED'});
+ });
  return true;
 });
 const scanController=createScanController({authorize:kind=>control.authorize(kind),operationGate,tasks:scanTasks,tabs:scanTab,loadAccount:async id=>{const db=await openDatabase();try{return await db.reconcileScanAccount(id)}finally{db.close()}},verifyAccount:createScanAccountVerifier(chrome,accountProbe),runner:createFollowingRunner({authorize:kind=>control.authorize(kind),tasks:scanTasks,transport:scanTransport}),onError:error=>console.warn('Scan execution failed:',error.message)});

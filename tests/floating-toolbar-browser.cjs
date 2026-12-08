@@ -18,7 +18,11 @@ const KEY = 'xSuite.floatingToolbar.v1';
     await context.exposeBinding('__writePrefs', (_, value) => { Object.assign(stored,structuredClone(value)); writes++; });
     await context.addInitScript(() => {
       window.__messages=[];
-      window.chrome={runtime:{id:'floating-fixture', getURL:path => 'chrome-extension://floating-fixture/'+path, onMessage:{addListener(){}}, sendMessage:async message => {window.__messages.push(message);return {ok:true,settings:{}};}},storage:{local:{get:key=>window.__readPrefs(key),set:value=>window.__writePrefs(value)},onChanged:{addListener(){}}}};
+      window.chrome={runtime:{id:'floating-fixture', getURL:path => 'chrome-extension://floating-fixture/'+path, onMessage:{addListener(){}}, sendMessage:async message => {
+        window.__messages.push(message);
+        if (window.__runtimeError) throw new Error(window.__runtimeError);
+        return {ok:true,settings:{}};
+      }},storage:{local:{get:key=>window.__readPrefs(key),set:value=>window.__writePrefs(value)},onChanged:{addListener(){}}}};
       window.XSuiteReaderCore={settings:()=>({}),handle:value=>String(value).toLowerCase(),xUrl:value=>new URL(value,location.origin).href,extractArticle:()=>null};
     });
     await context.addInitScript(scripts[0]);
@@ -26,7 +30,13 @@ const KEY = 'xSuite.floatingToolbar.v1';
     const page = await context.newPage(); page.on('pageerror',e=>report.errors.push(e.message));
     await page.goto('https://x.com/home');
     const dock=page.locator('.xsr-float'), handle=page.getByRole('button',{name:'移动 X 助手工具栏',exact:true});
-    await handle.waitFor(); await page.waitForFunction(()=>document.querySelector('.xsr-float').style.left !== '');
+    await handle.waitFor();
+    await page.waitForFunction(() => {
+      const dock = document.querySelector('.xsr-float');
+      const rect = dock?.getBoundingClientRect();
+      return dock?.shadowRoot?.querySelector('.xsr-live')?.textContent.includes('资料归属') &&
+        Math.abs(rect.right - 1424) < 2 && Math.abs(rect.top + rect.height / 2 - 480) < 2;
+    });
     const bounds=()=>dock.boundingBox();
     let box=await bounds();
     assert.ok(Math.abs(box.x+box.width-1424)<2); assert.ok(Math.abs(box.y+box.height/2-480)<2); assert.ok(box.width<=114);
@@ -56,6 +66,13 @@ const KEY = 'xSuite.floatingToolbar.v1';
     await handle.evaluate(node=>{node.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));node.dispatchEvent(new PointerEvent('pointerdown',{pointerId:3,button:0,isPrimary:true,clientX:1,clientY:1,bubbles:true}));node.dispatchEvent(new PointerEvent('pointermove',{pointerId:3,isPrimary:true,clientX:200,clientY:200,bubbles:true}));});
     await page.waitForTimeout(80);assert.deepEqual(await bounds(),safeBefore);assert.equal(writes,writeBefore);report.checks.push('PASS direct API settings entry, synthetic page gestures rejected');
     await page.evaluate(()=>{history.pushState({},'','/i/lists/fixture');document.querySelector('main').append(document.createElement('p'));});await page.waitForTimeout(450);assert.equal(await dock.count(),1);
+    await page.evaluate(()=>{window.__runtimeError='Could not establish connection. Receiving end does not exist.';});
+    await page.getByRole('button',{name:'X 助手',exact:true}).click();
+    await dock.getByText(/后台暂未连接.*重新加载扩展/).waitFor();
+    await page.evaluate(()=>{window.__runtimeError='Extension context invalidated.';});
+    await page.getByRole('button',{name:'X 助手',exact:true}).click();
+    await dock.getByText(/扩展已重新加载，请刷新当前 X 页面/).waitFor();
+    report.checks.push('PASS disconnected and reloaded extension contexts show different recovery instructions');
     await page.screenshot({path:path.join(output,'悬浮工具栏-竖向.png')});
     await page.evaluate(()=>{chrome.runtime.id=undefined;});await dock.waitFor({state:'detached',timeout:4000});assert.equal(report.errors.length,0);report.checks.push('PASS SPA single toolbar and invalid extension context cleanup');
     assert.ok(stored[KEY]);assert.equal(report.errors.length,0);
