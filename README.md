@@ -4,12 +4,14 @@
 
 ## 安装
 
-1. 解压安装包，或使用本仓库的 `extension` 文件夹。
-2. 打开 `chrome://extensions`，开启「开发者模式」。
+1. 从 [最新版发布](https://github.com/bljping1/x-unified-assistant/releases/latest) 下载并解压，或使用本仓库的 `extension` 文件夹。
+2. 打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`，开启「开发者模式」。
 3. 点「加载已解压的扩展程序」，选择 `extension` 文件夹（里面直接有 `manifest.json`）。
 4. 升级时把新文件覆盖到原目录，再点该扩展的「重新加载」（0.9.9 起，打开工作台时如果发现文件夹里是新版本，顶上会出现「重新加载扩展」按钮，点它就行），并刷新 X 页面。不要另装第二份，本机记录保存在原扩展下。
 
 本机开发：Chrome 从 `X统一助手 2/extension` 加载，这个文件夹就是主文件夹（git 仓库也在这里）。
+
+[公开 Lite 版](https://github.com/bljping1/x-unified-assistant-lite)可独立安装，提供帖子浏览流速和离线草稿中译英。
 
 ## 主要功能
 
@@ -45,6 +47,15 @@
 python3 build.py          # 校验 manifest 资源与 JS 语法
 python3 build.py --zip    # 生成安装包到上级目录
 npm test                  # 运行单元测试
+```
+
+## 核对完整版和 Lite 发布
+
+打包后用 Python 3.9 或更新版本核对两个检出的版本、离线翻译共享文件和两个 ZIP。命令中的路径应指向同一次发布的候选包。
+
+```bash
+python3 scripts/verify-release-pair.py /path/to/lite-checkout --version v1.0.8 \
+  --full-zip /path/to/full.zip --lite-zip /path/to/lite.zip
 ```
 
 ## 许可
