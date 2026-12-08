@@ -6,8 +6,11 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const source = process.env.X_UA_EXTENSION || path.join(__dirname, '../extension');
-const html = '<!doctype html><style>[contenteditable]{min-height:24px;white-space:pre-wrap}</style>'
-  + '<main><form id="post"><div data-testid="tweetTextarea_0RichTextInputContainer"><div contenteditable="true" data-testid="tweetTextarea_0"></div></div><button>发布</button></form></main>'
+const html = '<!doctype html><style>[contenteditable]{min-height:24px;white-space:pre-wrap}.editor-frame{height:32px;overflow:hidden}'
+  + '[data-testid=toolBar]{display:flex;align-items:center}nav{flex:1;min-width:0;overflow:hidden;white-space:nowrap}</style>'
+  + '<main><form id="post"><div class="editor-frame"><div data-testid="tweetTextarea_0RichTextInputContainer">'
+  + '<div contenteditable="true" data-testid="tweetTextarea_0"></div></div></div>'
+  + '<div data-testid="toolBar"><nav>图片 GIF 投票 表情 计划发布 位置</nav><div><button data-testid="tweetButton">发布</button></div></div></form></main>'
   + '<script>window.setCount=0;window.sendCount=0;window.addEventListener("submit",e=>{e.preventDefault();sendCount++;});'
   + 'document.addEventListener("paste",e=>{if(!e.target.matches("[data-testid^=tweetTextarea_]"))return;'
   + 'e.preventDefault(); if(getSelection().toString()!==e.target.innerText)throw Error("Draft was not selected");'
@@ -25,7 +28,7 @@ async function run() {
     await fs.cp(source, fixture, { recursive: true });
     const manifestFile = path.join(fixture, 'manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
-    assert.equal(manifest.version, '1.0.6');
+    assert.equal(manifest.version, '1.0.7');
     const entry = manifest.content_scripts.find(item => item.js.includes('suite/composer-translation-content.js'));
     assert.deepEqual(entry.matches, ['https://x.com/*', 'https://twitter.com/*']);
     manifest.background = { service_worker: 'test-translator.js' };
@@ -51,7 +54,14 @@ async function run() {
       const translate = post.getByRole('button', { name: '中译英' });
       const undo = post.getByRole('button', { name: '恢复中文' });
       await editor.fill('Already English');
-      assert.equal(await translate.isVisible(), false);
+      await translate.waitFor();
+      assert.equal(await translate.isDisabled(), true);
+      await page.setViewportSize({ width: 320, height: 640 });
+      assert.equal(await translate.evaluate(button => {
+        const box = button.getBoundingClientRect();
+        const visible = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!button.closest('[data-testid=toolBar]') && button.contains(visible);
+      }), true);
       const original = '谢谢你的分享。 @writer #AI\n\nhttps://example.com/a?q=1';
       await editor.evaluate((node, text) => {
         node.textContent = text;
@@ -61,7 +71,7 @@ async function run() {
       await translate.evaluate(button => button.click());
       assert.equal(await editor.innerText(), original);
       await translate.click();
-      await post.getByText('已回填英文').waitFor();
+      await post.getByText('已替换为英文').waitFor();
       assert.equal(await editor.innerText(), 'Thank you for sharing. @writer #AI\n\nhttps://example.com/a?q=1');
       await undo.press('Enter');
       await post.getByText('已恢复中文').waitFor();
@@ -94,14 +104,14 @@ async function run() {
       await quote.fill('这是第二条。');
       await dm.fill('这个有用。');
       await page.locator('#quote').getByRole('button', { name: '中译英' }).click();
-      await page.locator('#quote').getByText('已回填英文').waitFor();
+      await page.locator('#quote').getByText('已替换为英文').waitFor();
       assert.equal(await quote.innerText(), 'This is the second post.');
       assert.equal(await reply.innerText(), '你好');
       await page.locator('#reply').getByRole('button', { name: '中译英' }).click();
-      await page.locator('#reply').getByText('已回填英文').waitFor();
+      await page.locator('#reply').getByText('已替换为英文').waitFor();
       assert.equal(await reply.innerText(), 'Hello');
       await page.locator('#dm').getByRole('button', { name: '中译英' }).click();
-      await page.locator('#dm').getByText('已回填英文').waitFor();
+      await page.locator('#dm').getByText('已替换为英文').waitFor();
       assert.equal(await dm.inputValue(), 'This is useful.');
       assert.equal(await page.evaluate(() => sendCount), 0);
       assert.deepEqual(errors, []);

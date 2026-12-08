@@ -9,7 +9,6 @@
   color: inherit;
 }
 
-.xua-translate[hidden],
 .xua-translate > [hidden] {
   display: none !important;
 }
@@ -34,5 +33,33 @@
 
 .xua-translate button:disabled {
   cursor: default;
-  opacity: .65;
+  opacity: .72;
+}
+
+.xua-translate--near-actions {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  margin: 0 4px;
+}
+
+.xua-translate--near-actions button {
+  border-color: #1d9bf0;
+}
+
+.xua-translate--near-actions .xua-translate__status {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + 4px);
+  width: max-content;
+  max-width: min(220px, 62vw);
+}
+
+.xua-translate--near-actions .xua-translate__status:not(:empty) {
+  color: CanvasText;
+  background: Canvas;
+  border: 1px solid GrayText;
+  border-radius: 8px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
 }

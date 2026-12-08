@@ -30,15 +30,37 @@
 
   function readDraft(editor) {
     if (editor.tagName === 'TEXTAREA') return editor.value;
-    if (!editor.querySelector('img[alt]')) return editor.innerText.replace(/\u200b/g, '');
     const blocks = editor.querySelectorAll('[data-block="true"]');
+    if (!blocks.length && !editor.querySelector('img[alt]')) return editor.innerText.replace(/\u200b/g, '');
     const textWithEmoji = root => Array.from(root.childNodes, node => {
       if (node.nodeType === Node.TEXT_NODE) return node.data;
       if (node.nodeName === 'IMG') return node.getAttribute('alt') || '';
-      if (node.nodeName === 'BR') return '\n';
+      if (node.nodeName === 'BR') return node.parentNode.childNodes.length === 1 ? '' : '\n';
       return textWithEmoji(node);
     }).join('');
     return (blocks.length ? Array.from(blocks, textWithEmoji).join('\n') : textWithEmoji(editor)).replace(/\u200b/g, '');
+  }
+
+  function selectDraft(editor, selection) {
+    const contents = editor.querySelector('[data-contents="true"]') || editor;
+    const range = document.createRange();
+    range.selectNodeContents(contents);
+    const leaves = contents.querySelectorAll('[data-text="true"]');
+    function point(leaf, end) {
+      const text = end ? leaf?.lastChild : leaf?.firstChild;
+      if (text?.nodeType === Node.TEXT_NODE) return [text, end ? text.length : 0];
+      const offsetKey = leaf?.closest('[data-offset-key]');
+      return offsetKey && [offsetKey, end && leaf.tagName !== 'BR' ? offsetKey.childNodes.length : 0];
+    }
+    const start = point(leaves[0], false);
+    const end = point(leaves[leaves.length - 1], true);
+    if (start && end) {
+      range.setStart(...start);
+      range.setEnd(...end);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return range;
   }
 
   async function replaceDraft(editor, before, value) {
@@ -54,10 +76,18 @@
     if (!editor.isConnected || readDraft(editor) !== before || document.activeElement !== editor) return false;
     const selection = document.getSelection();
     if (!selection) return false;
-    const range = document.createRange();
-    range.selectNodeContents(editor);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    const entireDraft = selectDraft(editor, selection);
+    const controlled = !!editor.querySelector('[data-contents="true"]');
+    if (controlled) {
+      // Draft.js updates its own selection on selectionchange before handling paste.
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    if (!editor.isConnected || document.activeElement !== editor || readDraft(editor) !== before
+        || selection.rangeCount !== 1 || selection.isCollapsed) return false;
+    const selected = selection.getRangeAt(0);
+    if (selected.compareBoundaryPoints(Range.START_TO_START, entireDraft) !== 0
+        || selected.compareBoundaryPoints(Range.END_TO_END, entireDraft) !== 0) return false;
 
     // Draft.js and other controlled editors should update their own model from paste.
     const clipboard = new DataTransfer();
@@ -65,7 +95,7 @@
     const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: clipboard });
     editor.dispatchEvent(event);
     if (event.defaultPrevented) await new Promise(resolve => requestAnimationFrame(resolve));
-    else if (editor.isConnected && readDraft(editor) === before) document.execCommand('insertText', false, value);
+    else if (!controlled && editor.isConnected && readDraft(editor) === before) document.execCommand('insertText', false, value);
     return readDraft(editor) === value;
   }
 
@@ -74,20 +104,27 @@
     length: '译文超过此输入框的长度上限。',
   };
 
-  function mount(editor, anchor = editor) {
+  function mount(editor, anchor = editor, before = false) {
     const bar = document.createElement('div');
     bar.className = 'xua-translate';
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = '中译英';
-    button.title = '在本机翻译并替换当前草稿';
+    button.title = '输入中文后，翻译并替换整段草稿';
     const undo = document.createElement('button');
     undo.type = 'button';
     undo.textContent = '恢复中文';
     const status = document.createElement('span');
+    status.className = 'xua-translate__status';
     status.setAttribute('role', 'status');
     bar.append(button, undo, status);
-    anchor.after(bar);
+    function place(target, atStart) {
+      if (atStart) {
+        if (target.previousElementSibling !== bar) target.before(bar);
+      } else if (target.nextElementSibling !== bar) target.after(bar);
+      bar.classList.toggle('xua-translate--near-actions', atStart);
+    }
+    place(anchor, before);
 
     let busy = false, composing = false, revision = 0, original = null, result = null;
     function say(message) {
@@ -96,11 +133,10 @@
     function refresh() {
       const text = readDraft(editor);
       const canUndo = original !== null && text === result;
-      button.hidden = !containsChinese(text) && !busy;
-      button.disabled = busy || composing;
+      button.hidden = canUndo;
+      button.disabled = busy || composing || !containsChinese(text);
       undo.hidden = !canUndo;
       undo.disabled = busy || composing;
-      bar.hidden = button.hidden && undo.hidden && !status.textContent;
     }
     function edited() {
       revision++;
@@ -134,9 +170,9 @@
         } else if (await replaceDraft(editor, before, english)) {
           original = before;
           result = english;
-          say('已回填英文');
+          say('已替换为英文');
         } else {
-          say('未能回填译文，请重试。');
+          say('未能替换整段草稿，请重试。');
         }
       } catch (error) {
         say(errors[error.message] || errors[error.name] || '翻译失败，请重试。');
@@ -164,7 +200,7 @@
     });
 
     refresh();
-    return { bar, refresh, dispose() {
+    return { bar, place, refresh, dispose() {
       editor.removeEventListener('input', edited);
       editor.removeEventListener('compositionstart', composition);
       editor.removeEventListener('compositionend', composition);
