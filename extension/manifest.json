@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X 统一助手",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "整合 X 关系管理、双向标签、国内热点、素材收藏、信息流过滤、草稿中译英、AI 创作与多平台分发。",
   "icons": {
     "16": "assets/icons/icon-16.png",

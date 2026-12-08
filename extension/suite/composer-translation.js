@@ -104,7 +104,9 @@
     length: '译文超过此输入框的长度上限。',
   };
 
-  function mount(editor, anchor = editor, before = false) {
+  function mount(editor, anchor = editor, position = 'after') {
+    const slot = document.createElement('div');
+    slot.className = 'xua-translate-slot';
     const bar = document.createElement('div');
     bar.className = 'xua-translate';
     const button = document.createElement('button');
@@ -118,13 +120,14 @@
     status.className = 'xua-translate__status';
     status.setAttribute('role', 'status');
     bar.append(button, undo, status);
-    function place(target, atStart) {
-      if (atStart) {
-        if (target.previousElementSibling !== bar) target.before(bar);
-      } else if (target.nextElementSibling !== bar) target.after(bar);
-      bar.classList.toggle('xua-translate--near-actions', atStart);
+    slot.append(bar);
+    function place(target, position) {
+      if (position !== 'after') {
+        if (target.previousElementSibling !== slot) target.before(slot);
+      } else if (target.nextElementSibling !== slot) target.after(slot);
+      slot.classList.toggle('xua-translate--footer', position === 'footer');
     }
-    place(anchor, before);
+    place(anchor, position);
 
     let busy = false, composing = false, revision = 0, original = null, result = null;
     function say(message) {
@@ -200,11 +203,11 @@
     });
 
     refresh();
-    return { bar, place, refresh, dispose() {
+    return { bar, slot, place, refresh, dispose() {
       editor.removeEventListener('input', edited);
       editor.removeEventListener('compositionstart', composition);
       editor.removeEventListener('compositionend', composition);
-      bar.remove();
+      slot.remove();
     } };
   }
 

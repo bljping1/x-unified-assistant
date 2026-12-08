@@ -7,7 +7,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const source = process.env.X_UA_EXTENSION || path.join(__dirname, '../extension');
 const html = '<!doctype html><style>[contenteditable]{min-height:24px;white-space:pre-wrap}.editor-frame{height:32px;overflow:hidden}'
-  + '[data-testid=toolBar]{display:flex;align-items:center}nav{flex:1;min-width:0;overflow:hidden;white-space:nowrap}</style>'
+  + '[data-testid=toolBar]{display:flex;align-items:center;overflow:hidden}nav{flex:1 0 80%;min-width:0;overflow:hidden;white-space:nowrap}'
+  + '.reply-modal{max-height:340px;overflow:auto}.original-post{height:760px}'
+  + '.reply-footer{position:sticky;bottom:0;background:white}.toolbar-line{display:flex;width:100%}.toolbar-line [data-testid=toolBar]{width:100%}</style>'
   + '<main><form id="post"><div class="editor-frame"><div data-testid="tweetTextarea_0RichTextInputContainer">'
   + '<div contenteditable="true" data-testid="tweetTextarea_0"></div></div></div>'
   + '<div data-testid="toolBar"><nav>图片 GIF 投票 表情 计划发布 位置</nav><div><button data-testid="tweetButton">发布</button></div></div></form></main>'
@@ -28,7 +30,7 @@ async function run() {
     await fs.cp(source, fixture, { recursive: true });
     const manifestFile = path.join(fixture, 'manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
-    assert.equal(manifest.version, '1.0.7');
+    assert.equal(manifest.version, '1.0.8');
     const entry = manifest.content_scripts.find(item => item.js.includes('suite/composer-translation-content.js'));
     assert.deepEqual(entry.matches, ['https://x.com/*', 'https://twitter.com/*']);
     manifest.background = { service_worker: 'test-translator.js' };
@@ -60,7 +62,9 @@ async function run() {
       assert.equal(await translate.evaluate(button => {
         const box = button.getBoundingClientRect();
         const visible = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        return !!button.closest('[data-testid=toolBar]') && button.contains(visible);
+        const row = button.closest('.xua-translate--footer');
+        const toolbar = row?.nextElementSibling;
+        return toolbar?.matches('[data-testid=toolBar]') && box.bottom <= toolbar.getBoundingClientRect().top && button.contains(visible);
       }), true);
       const original = '谢谢你的分享。 @writer #AI\n\nhttps://example.com/a?q=1';
       await editor.evaluate((node, text) => {
@@ -93,23 +97,51 @@ async function run() {
       assert.equal(await translate.isEnabled(), true);
 
       await page.locator('main').evaluate(main => {
-        main.insertAdjacentHTML('beforeend', '<section role="dialog" id="reply"><div class="DraftEditor-root"><div role="textbox" contenteditable="true"></div></div></section>'
-          + '<section role="dialog" id="quote"><div contenteditable="true" data-testid="tweetTextarea_1"></div></section>'
+        main.insertAdjacentHTML('beforeend', '<section role="dialog" id="reply" class="reply-modal"><article class="original-post">原帖</article>'
+          + '<div class="DraftEditor-root"><div role="textbox" contenteditable="true"></div></div>'
+          + '<div class="reply-footer"><div class="toolbar-line"><div data-testid="toolBar"><nav>AI 图片 GIF 审稿 改写</nav>'
+          + '<button data-testid="tweetButton">Reply</button></div></div></div></section>'
           + '<section id="dm"><textarea data-testid="dmComposerTextInput"></textarea></section>');
       });
       const reply = page.locator('#reply [role=textbox]');
+      const replyButton = page.locator('#reply').getByRole('button', { name: '中译英' });
       const quote = page.getByTestId('tweetTextarea_1');
       const dm = page.getByTestId('dmComposerTextInput');
+      await page.locator('#reply').evaluate(dialog => { dialog.scrollTop = dialog.scrollHeight; });
+      await replyButton.waitFor();
+      assert.equal(await replyButton.isDisabled(), true);
+      await replyButton.evaluate(button => {
+        const box = button.getBoundingClientRect();
+        const dock = document.createElement('div');
+        dock.id = 'fixture-overlapping-dock';
+        Object.assign(dock.style, { position: 'fixed', left: (box.left - 5) + 'px', top: (box.top - 5) + 'px',
+          width: (box.width + 10) + 'px', height: (box.height + 10) + 'px', zIndex: '2147483647', background: '#173842' });
+        document.body.append(dock);
+      });
+      await page.waitForFunction(() => document.querySelector('#reply .xua-translate')?.matches(':popover-open'), null, { timeout: 7000 });
+      const footer = await replyButton.evaluate(button => {
+        const row = button.closest('.xua-translate--footer');
+        const toolbar = row?.nextElementSibling?.querySelector('[data-testid=toolBar]');
+        const box = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { button: box.toJSON(), toolbar: toolbar?.getBoundingClientRect().toJSON(),
+          clickable: button.contains(hit), hit: hit?.id || hit?.className || hit?.tagName };
+      });
+      assert.ok(footer.toolbar && footer.button.bottom <= footer.toolbar.top && footer.clickable, JSON.stringify(footer));
       await reply.fill('你好');
+      await replyButton.click();
+      await page.locator('#reply').getByText('已替换为英文').waitFor();
+      assert.equal(await reply.innerText(), 'Hello');
+      await page.locator('#fixture-overlapping-dock').evaluate(dock => dock.remove());
+      await page.locator('main').evaluate(main => {
+        main.insertAdjacentHTML('beforeend', '<section role="dialog" id="quote"><div contenteditable="true" data-testid="tweetTextarea_1"></div></section>');
+      });
       await quote.fill('这是第二条。');
-      await dm.fill('这个有用。');
       await page.locator('#quote').getByRole('button', { name: '中译英' }).click();
       await page.locator('#quote').getByText('已替换为英文').waitFor();
       assert.equal(await quote.innerText(), 'This is the second post.');
-      assert.equal(await reply.innerText(), '你好');
-      await page.locator('#reply').getByRole('button', { name: '中译英' }).click();
-      await page.locator('#reply').getByText('已替换为英文').waitFor();
       assert.equal(await reply.innerText(), 'Hello');
+      await dm.fill('这个有用。');
       await page.locator('#dm').getByRole('button', { name: '中译英' }).click();
       await page.locator('#dm').getByText('已替换为英文').waitFor();
       assert.equal(await dm.inputValue(), 'This is useful.');

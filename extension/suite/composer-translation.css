@@ -36,30 +36,59 @@
   opacity: .72;
 }
 
-.xua-translate--near-actions {
+.xua-translate--footer {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   flex: 0 0 auto;
-  margin: 0 4px;
+  align-self: stretch;
+  margin: 0 0 4px;
 }
 
-.xua-translate--near-actions button {
+.xua-translate--footer > .xua-translate {
+  justify-content: flex-end;
+  min-height: 34px;
+  margin: 0;
+  padding: 2px 4px;
+  box-sizing: border-box;
+}
+
+.xua-translate--footer > .xua-translate:popover-open {
+  position: fixed;
+  inset: auto;
+  left: var(--xua-left);
+  top: var(--xua-top);
+  width: var(--xua-width);
+  max-width: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.xua-translate--footer button {
+  min-height: 30px;
   border-color: #1d9bf0;
+  pointer-events: auto;
 }
 
-.xua-translate--near-actions .xua-translate__status {
-  position: absolute;
-  inset-inline-end: 0;
-  bottom: calc(100% + 4px);
-  width: max-content;
-  max-width: min(220px, 62vw);
-}
-
-.xua-translate--near-actions .xua-translate__status:not(:empty) {
-  color: CanvasText;
+.xua-translate:popover-open button,
+.xua-translate:popover-open .xua-translate__status:not(:empty) {
   background: Canvas;
-  border: 1px solid GrayText;
+  color: CanvasText;
+}
+
+.xua-translate:popover-open .xua-translate__status:not(:empty) {
+  padding: 3px 7px;
   border-radius: 8px;
-  padding: 4px 8px;
+}
+
+.xua-translate--footer .xua-translate__status:empty {
+  position: absolute;
+  width: 0;
+}
+
+.xua-translate--footer .xua-translate__status:not(:empty) {
+  max-width: min(245px, 62vw);
   overflow-wrap: anywhere;
 }
