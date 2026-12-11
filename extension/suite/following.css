@@ -33,3 +33,7 @@
   .audit-evidence{grid-column:1/-1;grid-row:2}
   html[data-suite-embedded] body.workspace-app .content:has(.follow-audit){padding:10px!important}
 }
+
+.follow-audit button.activity30-start{background:#1852b2;color:white;border-color:#1852b2;font-weight:600}
+.activity30-status{font-size:13px;color:#455c74}
+.activity30-status:empty{display:none}

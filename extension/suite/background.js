@@ -25,3 +25,6 @@ installSchedule(chrome);
 
 import {installReopen} from './update-background.js';
 installReopen(chrome);
+
+import {installActivity30} from './activity30-probe.js';
+installActivity30(chrome);

@@ -1,7 +1,8 @@
+import {activity30Key,scanActivity30} from './activity30-scan.js';
 import {changedAccountIds} from '../ui/account-change.js';
 const filters = [
   ['review', '待复核'], ['adult', '疑似成人内容'], ['inactive', '疑似长期停更'],
-  ['old', '仅见旧帖'], ['unknown', '活跃度未知'], ['all', '全部关注']
+  ['old', '仅见旧帖'], ['unknown', '活跃度未知'], ['all', '全部关注'], ['quiet30','近 30 天未见发帖'], ['uncertain30','本次未能判断']
 ];
 const date = time => new Date(time).toLocaleDateString('zh-CN');
 
@@ -21,6 +22,37 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
   let viewer, group = 'review', page = 0, ticket = 0, timer, rendered = '';
   const selected = new Map();
   let ownerId = null, instance = null, visibleRows = [], observedViewer = null;
+  let run=null, disposed=false, lastScan=null, canCheck=false, scanNote='';
+  const check30=el('button','检测近 30 天未发帖'), pause30=el('button','暂停检测');
+  const progress=el('p','','activity30-status');progress.setAttribute('role','status');
+  check30.className='activity30-start';check30.disabled=true;pause30.hidden=true;
+  function scanControls(summary) {
+    lastScan=summary;check30.disabled=!!run || !canCheck;pause30.hidden=!run;
+    owner.disabled=!!run;
+    const partial=summary && summary.done<summary.total && Date.now()-summary.startedAt<86400000;
+    check30.textContent=run?'正在检测近 30 天发帖':partial?'继续检测近 30 天未发帖':'检测近 30 天未发帖';
+    if (summary) progress.textContent='已检测 '+summary.done+'/'+summary.total+' · 未见发帖 '+summary.quiet+' · 有发帖 '+summary.recent+' · 未能判断 '+summary.unknown+'。'+(run?'检测期间请保持本页打开。':'');
+    else progress.textContent='';
+    if (summary && !run) progress.textContent+=' 开始于 '+new Date(summary.startedAt).toLocaleString('zh-CN')+'。';
+    if (scanNote) progress.textContent+=' '+scanNote;
+  }
+  pause30.onclick=()=>run?.abort();
+  check30.onclick=async()=>{
+    if (run || !canCheck) return;
+    const control=new AbortController();run=control;scanNote='';
+    resetSelection();days.value='30';group='quiet30';page=0;
+    scanControls(lastScan);progress.textContent='正在准备检测本机已记录的关注账号…';
+    let note='';
+    try {
+      await scanActivity30(api,{viewer:observedViewer,accountId:ownerId,initialAccountId,signal:control.signal,onProgress:s=>{
+        if (!disposed) scanControls(s);
+      }});
+    } catch(e) {note=e.message;}
+    finally {
+      run=null;
+      if (!disposed) {scanNote=note || (control.signal.aborted?'已暂停，可继续检测。':'');await load();}
+    }
+  };
   const batch = el('div', null, 'audit-batch');
   const mark = el('button','选择本页'), clear = el('button','清空选择'), preview = el('button','预览批量取关');
   const count = el('span'); count.setAttribute('role','status');
@@ -47,12 +79,12 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
   days.value = '90';
   const go = link('去 X 查看关注列表', 'https://x.com/home');
   const refresh = el('button', '刷新', 'secondary');
-  toolbar.append(field('观察账号', owner), field('停更时长', days), go, refresh);
+  toolbar.append(field('观察账号', owner), check30, pause30, field('停更时长', days), go, scan, refresh);
   const bar = el('div', null, 'audit-filters');
   bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', '体检结果筛选');
   const buttons = new Map(filters.map(([key, label]) => {
     const button = el('button', label, 'secondary');
-    button.onclick = () => { resetSelection(); group = key; page = 0; void load(); };
+    button.onclick = () => { resetSelection(); if (['quiet30','uncertain30'].includes(key)) days.value='30'; group = key; page = 0; void load(); };
     bar.append(button); return [key, button];
   }));
   const status = el('p', '', 'audit-status'); status.setAttribute('role', 'status');
@@ -62,10 +94,11 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
   prev.onclick = () => { page--; void load(); }; next.onclick = () => { page++; void load(); };
   pager.append(prev, position, next); pager.hidden = true;
   const help = el('details'); help.append(el('summary', '判定依据与取关方式'),
+    el('p', '30 天检测逐个读取已记录关注账号的公开帖子与回复，计入原创、引用和回复。检测结果保留核查时间，24 小时内可用于筛选。私密、加载失败或证据不足的账号列入「本次未能判断」。'),
     el('p', '成人内容线索取自公开简介的关键词，或近 90 天帖子里的成人媒体标记。普通敏感提示、单独的「18+」都不会触发。'),
     el('p', '停更候选依据最近 7 天读到的资料：注册已满所选时长且公开帖子为零、主页首屏最新可见帖子早于阈值，或跨越所选时长的帖子数相同。仅见旧帖可打开主页补充证据。点「查近期发言」可在 X 搜索该账号的帖子和回复。搜索结果受可见范围限制。'),
     el('p', '勾选账号后预览批量取关。预览会标出互关账号，确认后逐人核验。特别关注和保护期内的账号不可选；只在浏览时见过的账号可先检测关注关系。'));
-  panel.append(el('p', '查看入选依据，勾选要取关的账号。可跨页选择同一筛选下的账号。'), toolbar, bar, status, batch, list, pager, scan, help);
+  panel.append(el('p', '查看入选依据，勾选要取关的账号。可跨页选择同一筛选下的账号。'), toolbar, progress, bar, status, batch, list, pager, help);
   root.replaceChildren(panel);
   function row(r) {
     const item = el('li', null, 'audit-row'), identity = el('div');
@@ -84,6 +117,7 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
     if (r.activity === 'recent') evidence.append(el('div', '所选时段内见过新帖'));
     const dates = ['关注关系记录于 ' + date(r.followAt)];
     if (r.latest) dates.push('最近可见发帖 ' + date(r.latest));
+    if (r.checkedAt) dates.push('30 天检测于 '+new Date(r.checkedAt).toLocaleString('zh-CN'));
     if (r.bioAt) dates.push('简介记录于 ' + date(r.bioAt));
     evidence.append(el('small', dates.join(' · ')));
     if (r.handle && ['old', 'inactive', 'unknown'].includes(r.activity)) {
@@ -115,10 +149,15 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
       if (!response?.ok) throw Error(response?.error || '扩展暂时无响应');
       const a = response.audit;
       if(ownerId!==a.accountId || instance!==a.instanceId || observedViewer!==a.viewer)selected.clear();
+      if (observedViewer!==a.viewer || ownerId!==a.accountId) {run?.abort();scanNote='';}
       ownerId=a.accountId;instance=a.instanceId;observedViewer=a.viewer;
       const signature = JSON.stringify(a);
       if (background && signature === rendered) return;
       rendered = signature;
+      canCheck=!!a.viewer && a.counts.all>0;
+      scanControls(a.scan30);
+      if (!a.scan30 && !run && canCheck && !scanNote) progress.textContent='可检测本机已记录的 '+a.counts.all+' 个关注账号。需要补全名单时，点「检测关注关系」。';
+      for (const key of ['quiet30','uncertain30']) buttons.get(key).hidden=!a.scan30 && group!==key;
       const accountsKey = JSON.stringify([a.accounts, !!a.viewer]);
       if (owner.dataset.accounts !== accountsKey) {
         owner.replaceChildren();
@@ -146,19 +185,19 @@ export function mountFollowing(root, {api = globalThis.chrome, initialAccountId 
       position.textContent = (page + 1) + ' / ' + (a.lastPage + 1);
     } catch (err) {
       if (current !== ticket) return;
-      rendered = ''; resetSelection(); list.replaceChildren(); pager.hidden = true;
+      canCheck=false;scanControls(lastScan);rendered = ''; resetSelection(); list.replaceChildren(); pager.hidden = true;
       status.textContent = '读取失败，请刷新重试。' + (err.message || '');
     }
   }
   owner.onchange = () => { resetSelection(); initialAccountId=null;viewer = owner.value || undefined; page = 0; void load(); };
-  days.onchange = () => { resetSelection();page = 0; void load(); }; refresh.onclick = () => void load();
+  days.onchange = () => { if (['quiet30','uncertain30'].includes(group)) group='inactive';resetSelection();page = 0; void load(); }; refresh.onclick = () => void load();
   const visible = () => { if (doc.visibilityState === 'visible') void load(); };
   const onStorage = (changes, area) => {
-    if (area !== 'local' || doc.hidden || !changes['xSuite.growth.v1'] && !changes['blue-friends:last-profile'] && !changedAccountIds(changes).has(ownerId)) return;
+    if (area !== 'local' || doc.hidden || !changes['xSuite.growth.v1'] && !changes['blue-friends:last-profile'] && !changes[activity30Key(observedViewer,ownerId)] && !changedAccountIds(changes).has(ownerId)) return;
     clearTimeout(timer); timer = setTimeout(() => void load(true), 350);
   };
   api.storage.onChanged.addListener(onStorage);
   doc.addEventListener('visibilitychange', visible);
   selection();void load();
-  return {dispose() { ticket++; clearTimeout(timer); api.storage.onChanged.removeListener(onStorage); doc.removeEventListener('visibilitychange', visible); }};
+  return {dispose() { disposed=true;run?.abort();ticket++; clearTimeout(timer); api.storage.onChanged.removeListener(onStorage); doc.removeEventListener('visibilitychange', visible); }};
 }

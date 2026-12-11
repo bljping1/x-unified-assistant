@@ -31,6 +31,7 @@
   function flush() { clearTimeout(flushTimer); flushTimer = null; if (!ready) return; const items = pending; pending = []; for (const item of items) if (same(item)) window.postMessage({ source: SOURCE, type: 'observations', ...item }, location.origin);
     const growth = growthPending; growthPending = []; for (const item of growth) if (same(item)) window.postMessage({ source: SOURCE, type: 'growth', ...item }, location.origin); }
   function publish(payload, pin, limited = false, growthOnly = false, url = null) {
+    globalThis.XSuiteActivity30Page?.capture(url, payload, 200, pin.route);
     if (!same(pin)) return;
     // 成长看板只读取同一份响应里的公开计数，不另发请求。
     if (G && payload) try { const g = G.extract(payload, firstProfilePage(url), pin.requestedAt); if (g.posts.length || g.users.length) { growthPending.push({ ...pin, observationId: ++sequence, growth: g }); if (growthPending.length > 6) growthPending.shift(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150); } } catch {}
@@ -41,7 +42,9 @@
   }
   async function response(url, r, pin) {
     const listOnly = !supported(url) && relationList(url);
-    if (!supported(url) && !listOnly || !r?.ok || !same(pin)) return;
+    if (!supported(url) && !listOnly) return;
+    if (!r?.ok) { globalThis.XSuiteActivity30Page?.capture(url,null,r?.status,pin.route); return; }
+    if (!same(pin) && !pin.route.includes('/with_replies')) return;
     try {
       const clone = r.clone(), reader = clone.body?.getReader(); let payload;
       if (reader) {
@@ -60,7 +63,9 @@
   XMLHttpRequest.prototype.open = function(method, url, ...args) { this.__xsiUrl = url; return open.call(this, method, url, ...args); };
   XMLHttpRequest.prototype.send = function(...args) {
     const pin = requestScope();
-    this.addEventListener('load', () => { const listOnly = !supported(this.__xsiUrl) && relationList(this.__xsiUrl); if (!supported(this.__xsiUrl) && !listOnly || this.status < 200 || this.status >= 300 || !same(pin)) return;
+    this.addEventListener('load', () => { const listOnly = !supported(this.__xsiUrl) && relationList(this.__xsiUrl); if (!supported(this.__xsiUrl) && !listOnly) return;
+      if (this.status < 200 || this.status >= 300) { globalThis.XSuiteActivity30Page?.capture(this.__xsiUrl,null,this.status,pin.route); return; }
+      if (!same(pin) && !pin.route.includes('/with_replies')) return;
       try { const raw = this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText; if (typeof raw === 'string') { if (raw.length <= 4000000) publish(JSON.parse(raw), pin, false, listOnly, this.__xsiUrl); else publish(null, pin, true, listOnly); } } catch {} }, { once: true });
     return send.apply(this, args);
   };

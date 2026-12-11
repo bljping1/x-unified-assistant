@@ -48,6 +48,10 @@ export function installGrowth(api, { now = Date.now } = {}) {
       const viewer = G.handle(message.viewer) || undefined;
       return { ok: true, style: G.styleCandidates(await readState(), { viewer, days: message.days ?? 60 }, now()) };
     }
+    if (message.type === 'X_SUITE_ACTIVITY30_TARGETS') {
+      if (!fromRelations(sender)) throw Error('请从关注体检启动检测');
+      return {ok:true,...await readFollowingAudit(api,await readState(),message,now(),true)};
+    }
     if (message.type === FOLLOWING_AUDIT_MESSAGE) {
       if (!fromRelations(sender) && !fromSuite(sender)) throw Error('关注体检只能从助手页面读取');
       return {ok: true, audit: await readFollowingAudit(api, await readState(), message, now())};
@@ -83,7 +87,7 @@ export function installGrowth(api, { now = Date.now } = {}) {
     return { ok: true };
   }
   const listener = (message, sender, reply) => {
-    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE, GROWTH_VIRAL_MESSAGE, GROWTH_FANS_MESSAGE, FOLLOWING_AUDIT_MESSAGE].includes(message?.type)) return false;
+    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE, GROWTH_VIRAL_MESSAGE, GROWTH_FANS_MESSAGE, FOLLOWING_AUDIT_MESSAGE,'X_SUITE_ACTIVITY30_TARGETS'].includes(message?.type)) return false;
     const run = queue.then(() => process(message, sender)); queue = run.catch(() => {});
     run.then(reply, e => reply({ ok: false, error: e.message || '成长数据读取失败' })); return true;
   };

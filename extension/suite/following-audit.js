@@ -1,14 +1,15 @@
 import './growth-core.js';
+import {activity30Key,scanSummary} from './activity30-scan.js';
 import {openDatabase} from '../src/storage/database.js';
 import {auditRecentProtected,selectAuditUnfollowCandidates} from '../src/core/relations.js';
 import {cachedDisplayProfile} from '../ui/account-display.js';
 
 const G = globalThis.XSuiteGrowthCore;
-const GROUPS = ['review', 'adult', 'inactive', 'old', 'unknown', 'all'];
+const GROUPS = ['review', 'adult', 'inactive', 'old', 'unknown', 'all', 'quiet30', 'uncertain30'];
 const PAGE_SIZE = 50;
 const isFollowing = relation => ['mutual', 'outgoing', 'following'].includes(relation);
 
-export function auditFollowing(account, relation, {days = 90, group = 'review', page = 0} = {}, now = Date.now()) {
+export function auditFollowing(account, relation, {days = 90, group = 'review', page = 0} = {}, now = Date.now(), report = null, allRows = false) {
   if (![30, 90, 180, 365].includes(days) || !GROUPS.includes(group) || !Number.isSafeInteger(page) || page < 0) throw Error('关注体检筛选条件无效');
   const since = now - days * G.DAY, fresh = now - 7 * G.DAY;
   const people = relation?.people ?? {}, users = account?.users ?? {};
@@ -51,7 +52,20 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
     } else if (latest) {
       activity = 'old'; reasons.push('已见帖子均早于 ' + days + ' 天，近期发帖情况待核实');
     }
+    const check=report?.results[id];
+    const freshCheck=check && check.checkedAt<=now && now-check.checkedAt<G.DAY;
+    const recentPost=(sample?.latest || 0)>=now-30*G.DAY;
+    const checked=freshCheck ? (recentPost?'recent':check.status) : null;
     const groups = ['all'];
+    if (checked==='quiet') groups.push('quiet30');
+    if (checked==='unknown') groups.push('uncertain30');
+    if (days===30 && checked) {
+      activity=checked==='quiet'?'inactive':checked==='recent'?'recent':'unknown';
+      // Replace the passive inactivity explanation with the direct check.
+      reasons.splice(Number(!!adultTerm)+Number(!!sample?.adultId));
+      if (checked==='quiet') reasons.push(check.reason==='zero'?'检查时公开帖子数为 0，注册已满 30 天':'帖子与回复首屏中，最近可见发帖早于 30 天');
+      if (checked==='unknown') reasons.push('本次未取得足够的公开发帖记录');
+    }
     if (!protection) {
       if (adult) groups.push('adult');
       if (activity === 'inactive') groups.push('inactive');
@@ -60,12 +74,12 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
     }
     for (const key of groups) counts[key]++;
     if (groups.includes(group)) matches.push({id, handle: h, name: u.name || p?.name || h || id, reasons, activity, protection, selectable:eligible.has(id), mutual:p?.relation==='mutual',
-      latest, adultId: sample?.adultId || null, followAt: useRelation ? relAt : u.followAt, adult, bioAt: adultTerm ? (profileBioNewer ? p.profileObservedAt : u.bioAt) : null});
+      latest:Math.max(latest, freshCheck ? check.latest || 0 : 0), checkedAt: freshCheck ? check.checkedAt : null, adultId: sample?.adultId || null, followAt: useRelation ? relAt : u.followAt, adult, bioAt: adultTerm ? (profileBioNewer ? p.profileObservedAt : u.bioAt) : null});
   }
   matches.sort((a, b) => Number(b.adult) - Number(a.adult) || b.followAt - a.followAt || a.id.localeCompare(b.id));
   const lastPage = Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1);
   page = Math.min(page, lastPage);
-  return {counts, page, lastPage, rows: matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)};
+  return {counts, page, lastPage, rows: allRows ? matches : matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)};
 }
 
 export async function resolveAuditAccount(api, state, {viewer: requestedViewer, initialAccountId}) {
@@ -92,7 +106,7 @@ export async function resolveAuditAccount(api, state, {viewer: requestedViewer, 
   return {viewer, account, accountId: expectedId || account?.meId || null, accounts: [...accounts].sort()};
 }
 
-export async function readFollowingAudit(api, state, options, now) {
+export async function readFollowingAudit(api, state, options, now, targetsOnly = false) {
   const {viewer, accountId, account, accounts} = await resolveAuditAccount(api, state, options);
   let relation = null, db;
   if (accountId) {
@@ -104,5 +118,12 @@ export async function readFollowingAudit(api, state, options, now) {
       }
     } finally { db?.close(); }
   }
-  return {viewer, accountId, instanceId:relation?.instanceId ?? null, accounts, ...auditFollowing(account, relation, options, now)};
+  if (targetsOnly) {
+    const all=auditFollowing(account,relation,{group:'all'},now,null,true);
+    return {viewer,accountId,targets:all.rows.map(({id,handle})=>({id,handle}))};
+  }
+  const key=activity30Key(viewer,accountId);
+  const stored=(await api.storage.local.get(key))[key];
+  const report=stored?.viewer===viewer && stored?.accountId===accountId ? stored : null;
+  return {viewer, accountId, scan30:scanSummary(report), instanceId:relation?.instanceId ?? null, accounts, ...auditFollowing(account, relation, options, now, report)};
 }
