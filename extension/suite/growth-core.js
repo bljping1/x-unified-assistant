@@ -26,6 +26,14 @@
   const dayOf = t => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / DAY);
   // 账号资料：除了粉丝数，再记几项公开资料给「粉丝体检」打僵尸分用（关注数、帖子数、注册时间、默认头像、有没有简介、是否关注了我）。
   const bool = x => typeof x === 'boolean' ? x : undefined;
+  // Retain the matched preset only, so the audit can explain a result without storing the bio.
+  function matchAdultBio(bio) {
+    if (typeof bio !== 'string') return '';
+    const normalized = bio.slice(0, 2000).normalize('NFKC').toLowerCase().replace(/[\u200B-\u200D\uFEFF]/g, '');
+    const chinese = normalized.replace(/(?<=[\p{Script=Han}])[\s·._-]+(?=[\p{Script=Han}])/gu, '');
+    if (/(?:反对|反對|拒[绝絕]|举报|舉報|打击|打擊|抵制|研究|科普|远离|遠離|拒接|不(?:含|发|發|接|做|看|转发|轉發)(?:任何)?(?:成人|色情|黄推|黃推)|anti[- ]?porn|no (?:adult content|porn|nsfw)|reporting on)/iu.test(chinese)) return '';
+    return chinese.match(/成人(?:影片|视频|視頻|內容|内容|写真)|色情(?:影片|视频|視頻)|原创黄推|原創黃推|福利姬|\b(?:porn(?:star|hub)|adult content creator|nsfw creator)\b/iu)?.[0] || '';
+  }
   function profile(u) {
     if (!plain(u)) return null;
     const uid = id(u.rest_id), h = handle(u.core?.screen_name || u.legacy?.screen_name);
@@ -44,30 +52,65 @@
     if (created !== null) out.created = created;
     if (typeof u.legacy?.default_profile_image === 'boolean') out.defaultAvatar = u.legacy.default_profile_image;
     else if (typeof avatarUrl === 'string') out.defaultAvatar = /default_profile_images/.test(avatarUrl);
-    if (bio !== null) out.bio = bio.trim().length > 0;
+    if (bio !== null) {
+      out.bio = bio.trim().length > 0;
+      out.adultTerm = matchAdultBio(bio);
+    }
+    const iFollow = bool(rel.following ?? u.legacy?.following);
+    if (iFollow !== undefined) out.iFollow = iFollow;
     if (bool(u.is_blue_verified) !== undefined) out.blue = u.is_blue_verified;
     if (u.legacy?.suspended === true || u.suspended === true || ['fake_account', 'temporarily_restricted'].includes(interstitial)) out.restricted = true;
     const followsMe = bool(rel.followed_by ?? u.legacy?.followed_by); if (followsMe !== undefined) out.followsMe = followsMe;
     return out;
   }
-  function extract(payload) {
+  // Only the first UserTweets page for this numeric author can supply a profile check.
+  function profilePageLatest(payload, uid) {
+    if (!id(uid) || payload?.errors?.length) return null;
+    const result = payload?.data?.user?.result;
+    if (result?.rest_id && result.rest_id !== uid) return null;
+    const timeline = result?.timeline_v2?.timeline || result?.timeline?.timeline;
+    let latest = 0;
+    for (const instruction of timeline?.instructions || []) {
+      if (instruction.type !== 'TimelineAddEntries') continue;
+      for (const entry of instruction.entries || []) {
+        const item = entry.content?.itemContent;
+        if (!/^tweet-\d+$/.test(entry.entryId) || item?.promotedMetadata) continue;
+        const raw = item?.tweet_results?.result, tweet = raw?.tweet || raw;
+        if ((tweet?.core?.user_results?.result?.rest_id || tweet?.legacy?.user_id_str) !== uid) continue;
+        const t = time(Date.parse(tweet?.legacy?.created_at));
+        if (t && t <= Date.now()) latest = Math.max(latest, t);
+      }
+    }
+    return latest || null;
+  }
+  function extract(payload, profileOwner = null, requestedAt = null) {
     const posts = new Map(), users = new Map(), seen = new WeakSet(); let nodes = 0, truncated = false;
+    const latest = new Map();
     function visit(value, depth) {
       if (!plain(value) && !Array.isArray(value) || seen.has(value)) return;
       if (++nodes > LIMITS.nodes || depth > LIMITS.depth) { truncated = true; return; }
       seen.add(value);
       if (!Array.isArray(value)) {
         const p = profile(value);
-        if (p && (value.__typename === 'User' || plain(value.legacy) && 'followers_count' in value.legacy) && users.size < LIMITS.users) users.set(p.id, p);
+        if (p && (value.__typename === 'User' || plain(value.legacy) && 'followers_count' in value.legacy) && users.size < LIMITS.users) {
+          if (p.iFollow !== undefined && time(requestedAt)) p.followObservedAt = requestedAt;
+          users.set(p.id, {...users.get(p.id), ...p});
+        }
         const legacy = value.legacy, au = value.core?.user_results?.result, authorId = id(au?.rest_id || legacy?.user_id_str), pid = id(value.rest_id || legacy?.id_str);
+        if (pid && authorId && plain(legacy)) {
+          const at = time(Date.parse(legacy.created_at));
+          if (at && at <= Date.now()) latest.set(authorId, Math.max(latest.get(authorId) || 0, at));
+        }
         // 转帖外壳的计数属于原帖；原帖本身也在响应里，会被单独读到。
         if (pid && authorId && plain(legacy) && typeof legacy.created_at === 'string' && !value.retweeted_status_result && !legacy.retweeted_status_result && !posts.has(pid)) {
           const t = time(Date.parse(legacy.created_at));
           if (t !== null) {
             if (posts.size >= LIMITS.batch) truncated = true;
             else {
-              const media = (Array.isArray(legacy.extended_entities?.media) ? legacy.extended_entities.media : Array.isArray(legacy.entities?.media) ? legacy.entities.media : []).map(m => m?.type);
+              const attachments = Array.isArray(legacy.extended_entities?.media) ? legacy.extended_entities.media : Array.isArray(legacy.entities?.media) ? legacy.entities.media : [];
+              const media = attachments.map(m => m?.type);
               posts.set(pid, { id: pid, authorId, t, reply: !!id(legacy.in_reply_to_status_id_str), text: cleanText(value.note_tweet?.note_tweet_results?.result?.text || legacy.full_text, !!id(legacy.in_reply_to_status_id_str)) || undefined, views: num(value.views?.count), likes: num(legacy.favorite_count), replies: num(legacy.reply_count), reposts: num(legacy.retweet_count), quotes: num(legacy.quote_count),
+                ...(attachments.some(m => m?.ext_sensitive_media_warning?.adult_content === true) ? { adultMedia: true } : {}),
                 media: media.some(x => x === 'video' || x === 'animated_gif') ? 'video' : media.includes('photo') ? 'photo' : undefined });
             }
           }
@@ -76,6 +119,11 @@
       for (const child of Object.values(value)) { if (nodes >= LIMITS.nodes) { truncated = true; break; } visit(child, depth + 1); }
     }
     visit(payload, 0);
+    if (!truncated && profileOwner && users.has(profileOwner)) {
+      const at = profilePageLatest(payload, profileOwner);
+      if (at) users.get(profileOwner).profilePostAt = at;
+    }
+    for (const [uid, at] of latest) if (users.has(uid)) users.get(uid).activityAt = at;
     return { posts: [...posts.values()], users: [...users.values()], truncated };
   }
   function validate(batch) {
@@ -85,7 +133,15 @@
       const out = { id: u.id, handle: handle(u.handle), name: label(u.name), followers: u.followers };
       for (const k of ['following', 'posts', 'likes']) if (u[k] != null) { if (num(u[k]) === null) throw Error('成长账号字段异常'); out[k] = u[k]; }
       if (u.created != null) { if (time(u.created) === null) throw Error('成长账号字段异常'); out.created = u.created; }
-      for (const k of ['defaultAvatar', 'bio', 'blue', 'restricted', 'followsMe']) if (u[k] != null) { if (typeof u[k] !== 'boolean') throw Error('成长账号字段异常'); out[k] = u[k]; }
+      for (const k of ['defaultAvatar', 'bio', 'blue', 'restricted', 'followsMe', 'iFollow']) if (u[k] != null) { if (typeof u[k] !== 'boolean') throw Error('成长账号字段异常'); out[k] = u[k]; }
+      if (u.adultTerm !== undefined) {
+        if (typeof u.adultTerm !== 'string' || u.adultTerm.length > 32 || matchAdultBio(u.adultTerm) !== u.adultTerm) throw Error('简介线索异常');
+        out.adultTerm = u.adultTerm;
+      }
+      for (const k of ['activityAt', 'profilePostAt', 'followObservedAt']) if (u[k] != null) {
+        if (!time(u[k])) throw Error('发帖时间异常');
+        out[k] = u[k];
+      }
       return out;
     });
     const posts = batch.posts.map(p => {
@@ -96,6 +152,7 @@
         const text = cleanText(p.text, false); if (text) out.text = text;
       }
       for (const k of ['views', 'likes', 'replies', 'reposts', 'quotes']) { if (p[k] != null && num(p[k]) === null) throw Error('成长计数字段异常'); out[k] = p[k] == null ? null : p[k]; }
+      if (p.adultMedia === true) out.adultMedia = true;
       if (p.media != null) { if (!Object.hasOwn(MEDIA, p.media)) throw Error('成长媒体字段异常'); out.media = p.media; }
       return out;
     });
@@ -121,10 +178,33 @@
       while (snaps.length > LIMITS.snapshots) snaps.shift();
       const next = { handle: u.handle, name: u.name || old.name || '', followers: u.followers, seen: now, snaps };
       // 粉丝体检用的资料：这次没带的字段沿用上次的值。fb = 是否关注了我，fbAt = 最近一次看到 TA 关注着我。
-      for (const [k, short] of [['following', 'fg'], ['posts', 'pc'], ['likes', 'lk'], ['created', 'ca'], ['defaultAvatar', 'da'], ['bio', 'bi'], ['blue', 'bv'], ['restricted', 'rs'], ['followsMe', 'fb']]) {
+      for (const [k, short] of [['following', 'fg'], ['posts', 'pc'], ['likes', 'lk'], ['created', 'ca'], ['defaultAvatar', 'da'], ['bio', 'bi'], ['blue', 'bv'], ['restricted', 'rs'], ['followsMe', 'fb'], ['adultTerm', 'adultTerm']]) {
         const v = u[k] ?? old[short]; if (v !== undefined) next[short] = v;
       }
       if (u.followsMe === true) next.fbAt = now; else if (old.fbAt && next.fb) next.fbAt = old.fbAt;
+      const followAt = Math.min(u.followObservedAt || now, now);
+      if (u.iFollow !== undefined && followAt >= (old.followAt || 0)) {
+        next.iFollow = u.iFollow; next.followAt = followAt;
+      } else if (old.followAt) {
+        next.iFollow = old.iFollow; next.followAt = old.followAt;
+      }
+      if (u.adultTerm !== undefined || old.bioAt) next.bioAt = u.adultTerm !== undefined ? now : old.bioAt;
+      if (u.posts !== undefined) {
+        next.countSince = u.posts === old.pc && old.countSince ? old.countSince : now;
+        next.countAt = now;
+      } else if (old.countAt) {
+        next.countSince = old.countSince;
+        next.countAt = old.countAt;
+      }
+      const activityAt = Math.max(old.activityAt || 0, u.activityAt <= now ? u.activityAt : 0);
+      if (activityAt) next.activityAt = activityAt;
+      if (u.profilePostAt && u.profilePostAt <= now) {
+        next.profilePostAt = u.profilePostAt;
+        next.profileChecked = now;
+      } else if (old.profileChecked && (u.posts === undefined || old.pc === u.posts)) {
+        next.profilePostAt = old.profilePostAt;
+        next.profileChecked = old.profileChecked;
+      }
       a.users[u.id] = next;
     }
     for (const p of clean.posts) {
@@ -136,6 +216,7 @@
       const viral = !mine && !p.reply && (watched.has(a.users[p.authorId]?.handle) || (next.v ?? 0) >= VIRAL_KEEP.views || (next.l ?? 0) >= VIRAL_KEEP.likes);
       if (mine || viral || old?.x && !mine && !p.reply) { const x = p.text || old?.x; if (x) next.x = x; }
       const m = p.media ? MEDIA[p.media] : old?.m; if (m && next.x) next.m = m;
+      if (p.adultMedia || old?.adultMedia) next.adultMedia = true;
       a.posts[p.id] = next;
     }
     prune(a);
@@ -155,7 +236,7 @@
     if (texts.length > LIMITS.viral) texts.sort((x, y) => a.posts[y].t - a.posts[x].t).slice(LIMITS.viral).forEach(k => { delete a.posts[k].x; delete a.posts[k].m; });
     const people = Object.keys(a.users);
     // 账号太多时先删最久没见过的；关注着我的人（粉丝体检要用）排在后面删。
-    const fan = k => a.users[k].fb === true ? 1 : 0;
+    const fan = k => a.users[k].fb === true || a.users[k].iFollow === true ? 1 : 0;
     if (people.length > LIMITS.people) people.filter(k => k !== a.meId).sort((x, y) => fan(y) - fan(x) || (a.users[y].seen || 0) - (a.users[x].seen || 0)).slice(LIMITS.people - 1).forEach(k => delete a.users[k]);
   }
   const engage = p => (p.l || 0) + (p.c || 0) + (p.rt || 0) + (p.q || 0);
@@ -321,5 +402,5 @@
     out.rows = rows.sort(sort === 'seen' ? (x, y) => (y.seen || 0) - (x.seen || 0) : (x, y) => y.score - x.score || (y.seen || 0) - (x.seen || 0)).slice(0, limit);
     return out;
   }
-  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, extract, validate, emptyState, apply, growth, circle, styleCandidates, viral, watchList, zombieScore, fans, VIRAL_KEEP, BURST, TIERS, BOARDS });
+  globalThis.XSuiteGrowthCore = Object.freeze({ LIMITS, DAY, dayOf, id, handle, cleanText, matchAdultBio, extract, validate, emptyState, apply, growth, circle, styleCandidates, viral, watchList, zombieScore, fans, VIRAL_KEEP, BURST, TIERS, BOARDS });
 })();

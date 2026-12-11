@@ -18,31 +18,39 @@
   }
   const same = pin => { const current = scope(); return !!pin.viewer && ['viewer', 'route', 'generation', 'session'].every(k => pin[k] === current[k]); };
   const supported = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && /\/(HomeTimeline|HomeLatestTimeline|ListLatestTweetsTimeline|ListTweetsTimeline|TweetDetail|TweetResultByRestId|UserTweets|UserTweetsAndReplies|SearchTimeline|UserByScreenName|UserByRestId)(?:[/?]|$)/.test(u.pathname); } catch { return false; } };
-  // 粉丝列表（含认证粉丝）只交给成长记录，用来做「粉丝体检」；互动排名不读它。
-  const fansList = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && /\/(Followers|BlueVerifiedFollowers|FollowersYouKnow)(?:[/?]|$)/.test(u.pathname); } catch { return false; } };
+  // 关系列表只交给成长记录。关系方向取自登录者的显式字段。
+  const relationList = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && /\/(Following|Followers|BlueVerifiedFollowers|FollowersYouKnow)(?:[/?]|$)/.test(u.pathname); } catch { return false; } };
+  function firstProfilePage(url) {
+    try {
+      const u = new URL(url, location.origin);
+      if (u.origin !== location.origin || !u.pathname.endsWith('/UserTweets')) return null;
+      const vars = JSON.parse(u.searchParams.get('variables'));
+      return vars && !vars.cursor ? G?.id(vars.userId) : null;
+    } catch { return null; }
+  }
   function flush() { clearTimeout(flushTimer); flushTimer = null; if (!ready) return; const items = pending; pending = []; for (const item of items) if (same(item)) window.postMessage({ source: SOURCE, type: 'observations', ...item }, location.origin);
     const growth = growthPending; growthPending = []; for (const item of growth) if (same(item)) window.postMessage({ source: SOURCE, type: 'growth', ...item }, location.origin); }
-  function publish(payload, pin, limited = false, growthOnly = false) {
+  function publish(payload, pin, limited = false, growthOnly = false, url = null) {
     if (!same(pin)) return;
     // 成长看板只读取同一份响应里的公开计数，不另发请求。
-    if (G && payload) try { const g = G.extract(payload); if (g.posts.length || g.users.length) { growthPending.push({ ...pin, observationId: ++sequence, growth: g }); if (growthPending.length > 6) growthPending.shift(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150); } } catch {}
+    if (G && payload) try { const g = G.extract(payload, firstProfilePage(url), pin.requestedAt); if (g.posts.length || g.users.length) { growthPending.push({ ...pin, observationId: ++sequence, growth: g }); if (growthPending.length > 6) growthPending.shift(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150); } } catch {}
     if (growthOnly) return;
     const batch = { ...C.extract(payload), requestedAt: pin.requestedAt }; batch.truncated ||= limited; if (!batch.posts.length && !batch.users.length && !batch.truncated) return;
     pending.push({ ...pin, observationId: ++sequence, batch }); if (pending.length > 4) { pending.shift(); batch.truncated = true; }
     clearTimeout(flushTimer); flushTimer = setTimeout(flush, 150);
   }
   async function response(url, r, pin) {
-    const fans = !supported(url) && fansList(url);
-    if (!supported(url) && !fans || !r?.ok || !same(pin)) return;
+    const listOnly = !supported(url) && relationList(url);
+    if (!supported(url) && !listOnly || !r?.ok || !same(pin)) return;
     try {
       const clone = r.clone(), reader = clone.body?.getReader(); let payload;
       if (reader) {
         let size = 0; const chunks = [];
-        for (;;) { const { value, done } = await reader.read(); if (done) break; size += value.byteLength; if (size > 4000000) { await reader.cancel(); publish(null, pin, true, fans); return; } chunks.push(value); }
+        for (;;) { const { value, done } = await reader.read(); if (done) break; size += value.byteLength; if (size > 4000000) { await reader.cancel(); publish(null, pin, true, listOnly); return; } chunks.push(value); }
         const all = new Uint8Array(size); let offset = 0; for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
         payload = JSON.parse(new TextDecoder().decode(all));
       } else return;
-      publish(payload, pin, false, fans);
+      publish(payload, pin, false, listOnly, url);
     } catch { /* A rejected, incomplete or non-JSON response supplies no evidence. */ }
   }
   const requestScope = () => ({ ...scope(), requestedAt: lastRequestAt = Math.max(Date.now(), lastRequestAt + 1) });
@@ -52,8 +60,8 @@
   XMLHttpRequest.prototype.open = function(method, url, ...args) { this.__xsiUrl = url; return open.call(this, method, url, ...args); };
   XMLHttpRequest.prototype.send = function(...args) {
     const pin = requestScope();
-    this.addEventListener('load', () => { const fans = !supported(this.__xsiUrl) && fansList(this.__xsiUrl); if (!supported(this.__xsiUrl) && !fans || this.status < 200 || this.status >= 300 || !same(pin)) return;
-      try { const raw = this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText; if (typeof raw === 'string') { if (raw.length <= 4000000) publish(JSON.parse(raw), pin, false, fans); else publish(null, pin, true, fans); } } catch {} }, { once: true });
+    this.addEventListener('load', () => { const listOnly = !supported(this.__xsiUrl) && relationList(this.__xsiUrl); if (!supported(this.__xsiUrl) && !listOnly || this.status < 200 || this.status >= 300 || !same(pin)) return;
+      try { const raw = this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText; if (typeof raw === 'string') { if (raw.length <= 4000000) publish(JSON.parse(raw), pin, false, listOnly, this.__xsiUrl); else publish(null, pin, true, listOnly); } } catch {} }, { once: true });
     return send.apply(this, args);
   };
   window.addEventListener('message', e => { if (e.source === window && e.origin === location.origin && e.data?.source === SOURCE && e.data?.type === 'ready') { ready = true; flush(); } });

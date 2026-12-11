@@ -1,0 +1,91 @@
+import './growth-core.js';
+import {openDatabase} from '../src/storage/database.js';
+import {isRecentProtected} from '../src/core/relations.js';
+import {cachedDisplayProfile} from '../ui/account-display.js';
+
+const G = globalThis.XSuiteGrowthCore;
+const GROUPS = ['review', 'adult', 'inactive', 'old', 'unknown', 'all'];
+const PAGE_SIZE = 50;
+const isFollowing = relation => ['mutual', 'outgoing', 'following'].includes(relation);
+
+export function auditFollowing(account, relation, {days = 90, group = 'review', page = 0} = {}, now = Date.now()) {
+  if (![30, 90, 180, 365].includes(days) || !GROUPS.includes(group) || !Number.isSafeInteger(page) || page < 0) throw Error('关注体检筛选条件无效');
+  const since = now - days * G.DAY, fresh = now - 7 * G.DAY;
+  const people = relation?.people ?? {}, users = account?.users ?? {};
+  const favorites = new Set(relation?.favorites);
+  const posts = new Map();
+  for (const [id, p] of Object.entries(account?.posts ?? {})) {
+    if (!p.t || p.t > now) continue;
+    const item = posts.get(p.a) || {latest: 0, adultAt: 0};
+    item.latest = Math.max(item.latest, p.t);
+    if (p.adultMedia && p.t >= now - 90 * G.DAY && p.t > item.adultAt) {
+      item.adultAt = p.t; item.adultId = id;
+    }
+    posts.set(p.a, item);
+  }
+
+  const counts = Object.fromEntries(GROUPS.map(key => [key, 0])), matches = [];
+  for (const id of new Set([...Object.keys(people), ...Object.keys(users)])) {
+    if (!G.id(id) || id === account?.meId || id === relation?.accountId) continue;
+    const u = users[id] || {}, p = people[id], relAt = p?.relationObservedAt || 0;
+    const useRelation = relAt > 0 && relAt >= (u.followAt || 0);
+    if (useRelation ? !isFollowing(p.relation) : u.iFollow !== true) continue;
+    const h = G.handle((p?.profileObservedAt || 0) > (u.seen || 0) ? p.handle || u.handle : u.handle || p?.handle);
+    const sample = posts.get(id), latest = Math.max(u.activityAt || 0, sample?.latest || 0);
+    const profileBioNewer = typeof p?.bio === 'string' && (p.profileObservedAt || 0) > (u.bioAt || 0);
+    const adultTerm = profileBioNewer ? G.matchAdultBio(p.bio) : u.adultTerm;
+    const adult = !!adultTerm || !!sample?.adultId;
+    const protection = favorites.has(id) ? '特别关注' : p && isRecentProtected(relation, p, now) ? '近期保护' : '';
+    const reasons = [];
+    if (adultTerm) reasons.push('简介含「' + adultTerm + '」');
+    if (sample?.adultId) reasons.push('近 90 天有媒体明确标注为成人内容');
+    let activity = 'unknown';
+    if (latest >= since) activity = 'recent';
+    else if (u.countAt >= fresh && u.pc === 0 && u.ca && u.ca <= since) {
+      activity = 'inactive'; reasons.push('注册已满 ' + days + ' 天，本周读取的公开帖子数为 0');
+    } else if (u.profileChecked >= fresh && u.profilePostAt && u.profilePostAt < since) {
+      activity = 'inactive'; reasons.push('本周核看的个人主页首屏，最新可见帖子早于 ' + days + ' 天');
+    } else if (u.countAt >= fresh && u.countSince && u.countAt - u.countSince >= days * G.DAY) {
+      activity = 'inactive'; reasons.push('相隔至少 ' + days + ' 天的公开帖子数相同，最近一次在本周');
+    } else if (latest) {
+      activity = 'old'; reasons.push('已见帖子均早于 ' + days + ' 天，近期发帖情况待核实');
+    }
+    const groups = ['all'];
+    if (!protection) {
+      if (adult) groups.push('adult');
+      if (activity === 'inactive') groups.push('inactive');
+      if (adult || activity === 'inactive') groups.push('review');
+      if (activity === 'old' || activity === 'unknown') groups.push(activity);
+    }
+    for (const key of groups) counts[key]++;
+    if (groups.includes(group)) matches.push({id, handle: h, name: u.name || p?.name || h || id, reasons, activity, protection,
+      latest, adultId: sample?.adultId || null, followAt: useRelation ? relAt : u.followAt, adult, bioAt: adultTerm ? (profileBioNewer ? p.profileObservedAt : u.bioAt) : null});
+  }
+  matches.sort((a, b) => Number(b.adult) - Number(a.adult) || b.followAt - a.followAt || a.id.localeCompare(b.id));
+  const lastPage = Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1);
+  page = Math.min(page, lastPage);
+  return {counts, page, lastPage, rows: matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)};
+}
+
+export async function readFollowingAudit(api, state, options, now) {
+  const cached = cachedDisplayProfile(await api.storage.local.get('blue-friends:last-profile'));
+  const accounts = new Set(Object.keys(state.accounts));
+  const cachedHandle = G.handle(cached?.handle);
+  if (cachedHandle) accounts.add(cachedHandle);
+  const viewer = options.viewer === undefined ? cachedHandle || (accounts.size === 1 ? [...accounts][0] : null) : G.handle(options.viewer);
+  if (options.viewer !== undefined && (!viewer || !accounts.has(viewer))) throw Error('所选观察账号不存在');
+  let account = viewer && Object.hasOwn(state.accounts, viewer) ? state.accounts[viewer] : null;
+  if (viewer === cachedHandle && cached && account?.meId && account.meId !== cached.accountId) account = null;
+  const accountId = account?.meId || (viewer && viewer === cachedHandle ? cached.accountId : null);
+  let relation = null, db;
+  if (accountId) {
+    try {
+      const existing = await globalThis.indexedDB?.databases?.();
+      if (existing?.some(d => d.name === 'blue-friends-next' && d.version === 3)) {
+        db = await openDatabase();
+        relation = await db.get(accountId);
+      }
+    } finally { db?.close(); }
+  }
+  return {viewer, accounts: [...accounts].sort(), ...auditFollowing(account, relation, options, now)};
+}

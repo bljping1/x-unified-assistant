@@ -223,7 +223,7 @@ test('粉丝资料：粉丝列表里的公开资料（关注数、帖子数、�
   const s = G.emptyState();
   const b = G.extract(followersPage(fan('11', 'zombie12345678'), fan('12', 'RealPerson', { followers: 800, following: 300, posts: 2400, created: NOW - 900 * DAY, avatar: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg', bio: '写代码的', blue: true })));
   const z = b.users.find(u => u.id === '11');
-  assert.deepEqual({ ...z, created: !!z.created }, { id: '11', handle: 'zombie12345678', name: 'zombie12345678', followers: 3, following: 2000, posts: 0, likes: 0, created: true, defaultAvatar: true, bio: false, blue: false, followsMe: true });
+  assert.deepEqual({ ...z, created: !!z.created }, { id: '11', handle: 'zombie12345678', name: 'zombie12345678', followers: 3, following: 2000, posts: 0, likes: 0, created: true, defaultAvatar: true, bio: false, blue: false, followsMe: true, iFollow: false, adultTerm: '' });
   G.apply(s, 'me', JSON.parse(JSON.stringify(b)), NOW);
   const u = s.accounts.me.users['11'];
   assert.deepEqual([u.fg, u.pc, u.da, u.bi, u.fb, u.fbAt], [2000, 0, true, false, true, NOW]);

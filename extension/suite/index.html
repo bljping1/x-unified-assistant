@@ -3,33 +3,36 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>X 统一助手</title><link rel="stylesheet" href="suite.css"><link rel="stylesheet" href="creator.css"><link rel="stylesheet" href="reader.css"><link rel="stylesheet" href="interaction-ranking.css" data-interaction-ranking-css><link rel="stylesheet" href="hotspots.css" data-hotspots-css><link rel="stylesheet" href="composer-translation.css"></head>
 <body>
 <aside class="navigation"><a class="brand" href="#overview"><span class="brand-mark">X</span><span>统一助手<small>你的 X 工作空间</small></span></a>
+<label class="mobile-nav">切换功能<select id="view-picker" aria-label="切换工作台功能"></select></label>
 <nav aria-label="工作空间导航">
 <a href="#overview" data-view="overview">◈ <span>工作台</span></a>
+<span class="nav-label">账号与关系</span>
+<a href="#relations" data-view="relations">◎ <span>关系管理</span></a>
+<a href="#following" data-view="following">◎ <span>关注体检</span></a>
+<a href="#fans" data-view="fans">◌ <span>粉丝体检</span></a>
+<a href="#history" data-view="history">↺ <span>关系历史</span></a>
+<a href="#interactions" data-view="interactions">⇄ <span>互动排名</span></a>
 <a href="#growth" data-view="growth">▲ <span>成长看板</span></a>
 <a href="#circle" data-view="circle">♛ <span>圈内榜</span></a>
-<span class="nav-label">账号与阅读</span>
-<a href="#relations" data-view="relations">◎ <span>关系管理</span></a>
-<a href="#history" data-view="history">↺ <span>关系历史</span></a>
-<a href="#fans" data-view="fans">🧟 <span>粉丝体检</span></a>
-<a href="#library" data-view="library">▤ <span>素材收藏</span></a>
+<span class="nav-label">阅读与选题</span>
 <a href="#hotspots" data-view="hotspots">◉ <span>国内热点</span></a>
 <a href="#xhotspots" data-view="xhotspots">↗ <span>X 中文榜</span></a>
-<a href="#interactions" data-view="interactions">⇄ <span>互动排名</span></a>
-<a href="#insights" data-view="insights">↗ <span>内容与账号分析</span></a>
+<a href="#viral" data-view="viral">🔥 <span>爆文</span></a>
+<a href="#library" data-view="library">▤ <span>素材收藏</span></a>
 <a href="#filters" data-view="filters">⊖ <span>信息流过滤</span></a>
+<a href="#insights" data-view="insights">↗ <span>内容与账号分析</span></a>
 <span class="nav-label">创作与发布</span>
 <a href="#studio" data-view="studio">✍ <span>发帖助手</span></a>
 <a href="#rewrite" data-view="rewrite">⟳ <span>AI 改写</span></a>
-<a href="#viral" data-view="viral">🔥 <span>爆文</span></a>
-<a href="#toolbox" data-view="toolbox">⚒ <span>工具箱</span></a>
 <a href="#creator" data-view="creator">✎ <span>创作与卡片</span></a>
 <a href="#share" data-view="share">▧ <span>关系分享卡</span></a>
 <a href="#publish" data-view="publish">↗ <span>发布中心</span></a>
+<span class="nav-label">工具与设置</span>
+<a href="#toolbox" data-view="toolbox">⚒ <span>工具箱</span></a>
 <a href="#ai" data-view="ai">✦ <span>AI / API 设置</span></a>
-<span class="nav-label">本机管理</span>
 <a href="#backup" data-view="backup">⇩ <span>关系备份与恢复</span></a>
 <a href="#settings" data-view="settings">⚙ <span>设置与功能状态</span></a>
 </nav><div class="nav-bottom"><span class="local-dot"></span> 本机工作空间 <span id="version"></span></div>
 </aside>
-<main><header class="topbar"><div><span class="eyebrow">X UNIFIED ASSISTANT</span><h1 id="page-title">工作台</h1></div><div class="top-actions"><div id="x-account" class="x-account" hidden><span class="x-account-avatar" data-account-avatar></span><span class="x-account-text"><b data-account-name></b><small data-account-detail></small></span></div><button id="open-x" class="secondary">打开 X</button><button id="connect-x">连接 X 账号</button></div></header><p id="global-status" role="status" aria-live="polite"></p><div id="workspace"></div></main>
+<main><header class="topbar"><div><h1 id="page-title">工作台</h1></div><div class="top-actions"><div id="x-account" class="x-account" hidden><span class="x-account-avatar" data-account-avatar></span><span class="x-account-text"><b data-account-name></b><small data-account-detail></small></span></div><button id="open-x" class="secondary">打开 X</button><button id="connect-x">连接 X 账号</button></div></header><p id="global-status" role="status" aria-live="polite"></p><div id="workspace"></div></main>
 <script type="module" src="app.js"></script></body></html>

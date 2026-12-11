@@ -1,0 +1,72 @@
+// Run the shipped extension in an isolated Chromium profile with synthetic X responses.
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+const extension = path.resolve(__dirname, '../extension');
+const now = Date.now(), stamp = n => new Date(now - n * 86400000).toUTCString();
+function user(id, handle, name, bio, following, count) {
+  return {__typename:'User', rest_id:id, core:{screen_name:handle, name, created_at:stamp(600)}, legacy:{followers_count:70, statuses_count:count},
+    profile_bio:{description:bio}, relationship_perspectives:{following,followed_by:false}};
+}
+(async () => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(),'audit-browser-'));
+  const context = await chromium.launchPersistentContext(profile, {executablePath:process.env.X_SUITE_BROWSER,headless:true,
+    viewport:{width:1280,height:820},args:['--disable-background-networking','--load-extension='+extension,'--disable-extensions-except='+extension]});
+  const errors=[], requests=[], output=process.env.X_SUITE_TEST_ARTIFACTS;
+  try {
+    const roster=[user('10','sample_media','影像手记','原创黄推',true,80),user('11','paper_archive','旧报纸资料室','旧报刊整理',true,0),
+      user('12','sunny_walk','沿途散步','散步和阅读',true,15),user('13','just_follower','其他账号','原创黄推',false,0)];
+    const xhtml='<html><body><nav><a data-testid="AppTabBar_Profile_Link" href="/sample_owner">Profile</a></nav></body></html>';
+    await context.route('**/*',r=>{
+      const u=new URL(r.request().url());
+      if(u.protocol==='chrome-extension:') return r.continue();
+      if(u.origin!=='https://x.com') return r.abort();
+      requests.push([r.request().method(),u.pathname]);
+      if(u.pathname.endsWith('/Following')) return r.fulfill({json:{data:{users:roster}}});
+      return r.fulfill({contentType:'text/html',body:xhtml});
+    });
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const url = worker.url().split('/src/')[0]+'/suite/index.html';
+    const x=await context.newPage();
+    await x.goto('https://x.com/sample_owner/following');
+    await x.waitForFunction(()=>window.__xSuiteInteractionsHook);
+    await x.evaluate(()=>fetch('/i/api/graphql/test/Following').then(r=>r.json()));
+    const suite=await context.newPage();suite.on('pageerror',e=>errors.push(e.message));
+    await suite.goto(url+'#overview');
+    await suite.getByRole('link',{name:'体检我的关注'}).click();
+    await suite.waitForFunction(()=>document.querySelectorAll('.audit-row').length===2);
+    const rows=suite.locator('.audit-row');
+    assert.match(await suite.locator('.audit-status').innerText(),/@sample_owner 已记录 3 个/);
+    assert.equal(await rows.first().getByRole('link',{name:/核对/}).getAttribute('href'),'https://x.com/i/user/10');
+    assert.equal(await suite.getByRole('link',{name:'去 X 查看关注列表'}).getAttribute('href'),'https://x.com/sample_owner/following');
+    assert.match(await rows.first().innerText(),/简介含「原创黄推」/);
+    const search = new URL(await rows.last().getByRole('link',{name:'查近 90 天发言'}).getAttribute('href'));
+    assert.equal(search.searchParams.get('q'), 'from:paper_archive since:' + new Date(now-90*86400000).toISOString().slice(0,10));
+    // Referral uses the stable account ID and performs no remote relationship write.
+    const popup=suite.waitForEvent('popup');
+    await rows.first().getByRole('link',{name:/核对/}).click();
+    const target=await popup;await target.waitForLoadState();assert.equal(target.url(),'https://x.com/i/user/10');await target.close();
+    if(output){await fs.mkdir(output,{recursive:true});await suite.screenshot({path:path.join(output,'关注体检-桌面.png')});}
+    await suite.getByRole('button',{name:/^疑似长期停更/}).click();
+    await suite.waitForFunction(()=>document.querySelectorAll('.audit-row').length===1);
+    assert.match(await rows.first().innerText(),/旧报纸资料室/);
+    await suite.getByRole('button',{name:/^活跃度未知/}).click();
+    await suite.getByText('沿途散步',{exact:true}).waitFor();
+    await suite.getByRole('button',{name:/^待复核/}).click();
+    for(const width of [390,320]){
+      await suite.setViewportSize({width,height:844});
+      assert.equal(await suite.locator('#view-picker').isVisible(),true);
+      assert.equal(await suite.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await suite.locator('#view-picker').selectOption('fans');await suite.locator('.fs').waitFor();
+      await suite.locator('#view-picker').selectOption('following');await suite.getByText('影像手记',{exact:true}).waitFor();
+      if(output && width===390) await suite.screenshot({path:path.join(output,'关注体检-窄屏.png')});
+    }
+    roster[0].relationship_perspectives.following=false;
+    await x.evaluate(()=>fetch('/i/api/graphql/test/Following').then(r=>r.json()));
+    await suite.waitForFunction(()=>document.querySelectorAll('.audit-row').length===1);
+    await suite.getByRole('button',{name:'刷新',exact:true}).click();
+    await suite.getByText('旧报纸资料室',{exact:true}).waitFor();
+    assert.equal(await rows.first().locator('strong').innerText(),'旧报纸资料室');
+    assert.deepEqual(errors,[]);assert.equal(requests.some(([method])=>method!=='GET'),false);
+    console.log('PASS · Following → 本机存储 → 工作台筛选 → X 主页，取关状态回读，桌面及 390/320px 导航');
+  } finally {await context.close();await fs.rm(profile,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

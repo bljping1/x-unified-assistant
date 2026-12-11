@@ -1,10 +1,12 @@
 import './growth-core.js';
+import {readFollowingAudit} from './following-audit.js';
 const G = globalThis.XSuiteGrowthCore;
 export const GROWTH_KEY = 'xSuite.growth.v1';
 export const GROWTH_GET_MESSAGE = 'X_SUITE_GROWTH_GET';
 export const GROWTH_OBSERVE_MESSAGE = 'X_SUITE_GROWTH_OBSERVE';
 export const GROWTH_STYLE_MESSAGE = 'X_SUITE_GROWTH_STYLE';
 export const GROWTH_VIRAL_MESSAGE = 'X_SUITE_GROWTH_VIRAL';
+export const FOLLOWING_AUDIT_MESSAGE = 'X_SUITE_FOLLOWING_AUDIT';
 export const GROWTH_FANS_MESSAGE = 'X_SUITE_GROWTH_FANS';
 // 监控账号名单（爆文页里管理）：这些账号的原创不看数字全收进爆文库。
 export const WATCH_KEY = 'x-suite:watch:v1';
@@ -43,6 +45,10 @@ export function installGrowth(api, { now = Date.now } = {}) {
       const viewer = G.handle(message.viewer) || undefined;
       return { ok: true, style: G.styleCandidates(await readState(), { viewer, days: message.days ?? 60 }, now()) };
     }
+    if (message.type === FOLLOWING_AUDIT_MESSAGE) {
+      if (!fromSuite(sender)) throw Error('关注体检只能从助手主页面读取');
+      return {ok: true, audit: await readFollowingAudit(api, await readState(), message, now())};
+    }
     if (message.type === GROWTH_FANS_MESSAGE) {
       if (!fromSuite(sender)) throw Error('粉丝体检只能从助手主页面读取');
       return { ok: true, fans: G.fans(await readState(), { viewer: G.handle(message.viewer) || undefined, level: typeof message.level === 'string' ? message.level : undefined, sort: typeof message.sort === 'string' ? message.sort : undefined }, now()) };
@@ -64,7 +70,7 @@ export function installGrowth(api, { now = Date.now } = {}) {
     return { ok: true };
   }
   const listener = (message, sender, reply) => {
-    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE, GROWTH_VIRAL_MESSAGE, GROWTH_FANS_MESSAGE].includes(message?.type)) return false;
+    if (![GROWTH_GET_MESSAGE, GROWTH_OBSERVE_MESSAGE, GROWTH_STYLE_MESSAGE, GROWTH_VIRAL_MESSAGE, GROWTH_FANS_MESSAGE, FOLLOWING_AUDIT_MESSAGE].includes(message?.type)) return false;
     const run = queue.then(() => process(message, sender)); queue = run.catch(() => {});
     run.then(reply, e => reply({ ok: false, error: e.message || '成长数据读取失败' })); return true;
   };
