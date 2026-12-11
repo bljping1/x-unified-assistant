@@ -1,6 +1,6 @@
 import {remainingCleanupIds} from '../core/cleanup-continuation.js';
 import {paginationHint} from '../core/following-locations.js';
-import {checkPreview,checkExecutionPreview} from '../core/relations.js';
+import {checkPreview,checkExecutionPreview,matchesCleanupRelation} from '../core/relations.js';
 
 // Internal durable ledger, not a website/UI command handler or an X executor.
 // Dependencies must supply a background-owned confirmed preview and live evidence.
@@ -55,7 +55,7 @@ export function createCleanupTasks(storage,{loadAccount,loadConfirmedPreview,loa
    if(ledger.tasks.some(t=>t.accountId===activeAccountId&&t.items.some(i=>i.recheck&&checked.ids.includes(i.personId)&&preview.createdAt<=i.recheck.observedAt)))fail('PREVIEW_BEFORE_RECHECK');
    if(preview.sourceTaskId){
     const parent=ledger.tasks.find(t=>t.id===preview.sourceTaskId),remaining=new Set(remainingCleanupIds(parent,ledger.tasks));
-    if(parent?.accountId!==activeAccountId||parent.preview?.instanceId!==preview.instanceId||(parent.preview?.action==='follow-back')!==(preview.action==='follow-back')||checked.ids.some(id=>!remaining.has(id)))fail('CONTINUATION_ALREADY_HANDLED');
+    if(parent?.accountId!==activeAccountId||parent.preview?.instanceId!==preview.instanceId||(parent.preview?.action??'unfollow-selected')!==(preview.action??'unfollow-selected')||checked.ids.some(id=>!remaining.has(id)))fail('CONTINUATION_ALREADY_HANDLED');
    }
    const task={id:uuid(),accountId:activeAccountId,previewId,preview:copy(preview),status:'running',createdAt:now(),items:checked.ids.map(personId=>({personId,status:'queued'}))};
    ledger.tasks.push(task);await write(ledger);return copy(task);
@@ -127,14 +127,14 @@ export function createCleanupTasks(storage,{loadAccount,loadConfirmedPreview,loa
     await write(ledger);
     const error=Error('INVALID_LIVE_EVIDENCE');error.evidenceIssue=issue;throw error;
    }
-   // Absence of a marker is unknown, never boolean false.
-   if(task.preview.action==='follow-back'?(evidence.following!==false||evidence.followedBy!==true):(evidence.following!==true||evidence.followedBy!==false)){
+   const mutualApproved = task.preview.action === 'audit-unfollow' && task.preview.mutualIds.includes(item.personId);
+   if(!matchesCleanupRelation(task.preview.action,evidence,mutualApproved)){
     if(!evidence.accountStatus&&typeof evidence.following==='boolean'&&typeof evidence.followedBy==='boolean')item.relationCheck={following:evidence.following,followedBy:evidence.followedBy,observedAt:evidence.observedAt};
     item.status='skipped';item.observedAt=at;item.reason=evidence.accountStatus==='restricted'?'ACCOUNT_RESTRICTED':evidence.accountStatus==='profile-not-found'?'PROFILE_NOT_FOUND':evidence.accountStatus==='account-suspended'?'ACCOUNT_SUSPENDED':'RELATION_NOT_CONFIRMED';finish(task);await write(ledger);return {task:copy(task),claim:null};
    }
    if(task.verifiedFallback)task.verifiedFallback.failures=0;
    item.status='inflight';item.token=uuid();item.claimedAt=at;item.evidenceObservedAt=evidence.observedAt;
-   await write(ledger);return {task:copy(task),claim:{taskId:id,accountId:task.accountId,personId:item.personId,token:item.token,...(task.preview.action?{action:task.preview.action}:{})}};
+   await write(ledger);return {task:copy(task),claim:{taskId:id,accountId:task.accountId,personId:item.personId,token:item.token,...(mutualApproved?{mutualApproved:true}:{}),...(task.preview.action?{action:task.preview.action}:{})}};
   }),
   // Revalidate an already persisted claim immediately before each destructive click.
   authorize:({id,token,accountId,personId,evidence})=>serial(async()=>{
@@ -154,7 +154,7 @@ export function createCleanupTasks(storage,{loadAccount,loadConfirmedPreview,loa
    if(evidence!==undefined){
     // Only the trusted executor supplies a NEW observation. Never re-date a claim.
     if(evidence?.accountId!==accountId||evidence?.personId!==personId||!Number.isSafeInteger(evidence?.observedAt)||evidence.observedAt<item.claimedAt||evidence.observedAt>at||at-evidence.observedAt>5000)reason??='INVALID_LIVE_EVIDENCE';
-    else if(task.preview.action==='follow-back'?(evidence.following!==false||evidence.followedBy!==true):(evidence.following!==true||evidence.followedBy!==false))reason??='RELATION_NOT_CONFIRMED';
+    else if(!matchesCleanupRelation(task.preview.action,evidence,task.preview.mutualIds?.includes(personId)))reason??='RELATION_NOT_CONFIRMED';
    }else{
     if(at<item.claimedAt||at-item.claimedAt>5000)reason??='CLAIM_EXPIRED';
     if(!Number.isSafeInteger(item.evidenceObservedAt)||at<item.evidenceObservedAt||at-item.evidenceObservedAt>5000)reason='EVIDENCE_EXPIRED';

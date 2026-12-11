@@ -1,5 +1,5 @@
 import './growth-core.js';
-import {readFollowingAudit} from './following-audit.js';
+import {readFollowingAudit, resolveAuditAccount} from './following-audit.js';
 const G = globalThis.XSuiteGrowthCore;
 export const GROWTH_KEY = 'xSuite.growth.v1';
 export const GROWTH_GET_MESSAGE = 'X_SUITE_GROWTH_GET';
@@ -33,6 +33,9 @@ export function installGrowth(api, { now = Date.now } = {}) {
       return sender.id === api.runtime.id && (sender.frameId == null || sender.frameId === 0) && source.protocol === target.protocol && source.host === target.host && source.pathname === target.pathname;
     } catch { return false; }
   }
+  function fromRelations(sender) {
+    return sender?.id === api.runtime.id && sender.url?.split('#')[0] === api.runtime.getURL('ui/index.html');
+  }
   async function process(message, sender) {
     if (message.type === GROWTH_GET_MESSAGE) {
       if (!fromSuite(sender)) throw Error('成长看板只能从助手主页面读取');
@@ -46,12 +49,22 @@ export function installGrowth(api, { now = Date.now } = {}) {
       return { ok: true, style: G.styleCandidates(await readState(), { viewer, days: message.days ?? 60 }, now()) };
     }
     if (message.type === FOLLOWING_AUDIT_MESSAGE) {
-      if (!fromSuite(sender)) throw Error('关注体检只能从助手主页面读取');
+      if (!fromRelations(sender) && !fromSuite(sender)) throw Error('关注体检只能从助手页面读取');
       return {ok: true, audit: await readFollowingAudit(api, await readState(), message, now())};
     }
     if (message.type === GROWTH_FANS_MESSAGE) {
-      if (!fromSuite(sender)) throw Error('粉丝体检只能从助手主页面读取');
-      return { ok: true, fans: G.fans(await readState(), { viewer: G.handle(message.viewer) || undefined, level: typeof message.level === 'string' ? message.level : undefined, sort: typeof message.sort === 'string' ? message.sort : undefined }, now()) };
+      if (!fromRelations(sender) && !fromSuite(sender)) throw Error('粉丝体检只能从助手页面读取');
+      let state = await readState(), viewer = G.handle(message.viewer) || undefined;
+      let accounts;
+      if (fromRelations(sender)) {
+        const observer = await resolveAuditAccount(api, state, message);
+        viewer = observer.viewer;
+        accounts = observer.accounts;
+        // Prevent the growth dashboard's default from selecting a different observer.
+        if (!observer.account) state = G.emptyState();
+      }
+      const fans = G.fans(state, {viewer, level: message.level, sort: message.sort}, now());
+      return {ok: true, fans: {...fans, handle: viewer || fans.handle, accounts}};
     }
     if (message.type === GROWTH_VIRAL_MESSAGE) {
       if (!fromSuite(sender)) throw Error('爆文只能从助手主页面读取');

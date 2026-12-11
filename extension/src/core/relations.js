@@ -219,17 +219,46 @@ export function selectManagedUnfollowCandidates(account,now=Date.now()) {
  // Manual preview only: the executor still requires fresh explicit non-mutual evidence.
  return Object.values(account.people).filter(p=>!p.accountStatus&&p.id!==account.accountId&&!favorites.has(p.id)&&!isRecentProtected(account,p,now)&&(p.relation==='outgoing'&&(explicitOutgoing(p)||account.latestComplete)||p.relation==='unknown'&&rechecked.has(p.id)&&rechecked.get(p.id)===p.relationObservedAt)).map(p=>p.id).sort();
 }
+// A mutual account has no loss date. Use its recorded start/return for this explicit review.
+export function auditRecentProtected(account, person, now) {
+ if (person.relation !== 'mutual') return isRecentProtected(account, person, now);
+ const at = Math.max(person.firstRecordedAt || person.firstObservedFollowingAt || person.profileObservedAt || 0,
+   person.returnedAt || 0, person.lostAt || 0);
+ return isRecentProtectionEnabled(account) && (!at || now < at + RECENT_PROTECTION_HOURS * 3600000);
+}
+export function selectAuditUnfollowCandidates(account, now) {
+ const favorites = new Set(account.favorites);
+ return Object.values(account.people).filter(p => {
+  if (p.id === account.accountId || p.accountStatus || favorites.has(p.id) || !/^[A-Za-z0-9_]{1,15}$/.test(p.handle || '')) return false;
+  if (!['mutual', 'outgoing'].includes(p.relation) || auditRecentProtected(account, p, now)) return false;
+  const e = p.relationEvidence;
+  return account.latestComplete || (['following-response-v1','followers-response-v1','component-fields-v1'].includes(e?.kind)
+    && e.observedAt === p.relationObservedAt && e.following === true && e.followedBy === (p.relation === 'mutual'));
+ }).map(p => p.id);
+}
+export function directedCandidates(account, action, now) {
+ if (action === 'follow-back') return selectFollowBackCandidates(account);
+ if (action === 'audit-unfollow') return selectAuditUnfollowCandidates(account, now);
+ if (action === 'unfollow-selected') return selectManagedUnfollowCandidates(account, now);
+ fail('INVALID_ACTION');
+}
+export function matchesCleanupRelation(action, evidence, mutualApproved = false) {
+ if (!evidence || evidence.accountStatus) return false;
+ if (action === 'follow-back') return evidence.following === false && evidence.followedBy === true;
+ return evidence.following === true && (evidence.followedBy === false ||
+   (action === 'audit-unfollow' && mutualApproved && evidence.followedBy === true));
+}
 export function createManagedUnfollowPreview(account,selectedIds,now,previewId) {
  return createDirectedPreview(account,selectedIds,now,previewId,'unfollow-selected');
 }
 export function createFollowBackPreview(account,selectedIds,now,previewId) {return createDirectedPreview(account,selectedIds,now,previewId,'follow-back')}
-function createDirectedPreview(account,selectedIds,now,previewId,action) {
+export function createDirectedPreview(account,selectedIds,now,previewId,action) {
  time(now);
  if(typeof previewId!=='string'||!/^[a-zA-Z0-9_-]{8,80}$/.test(previewId))fail('INVALID_PREVIEW_ID');
- const eligible=new Set(action==='follow-back'?selectFollowBackCandidates(account):selectManagedUnfollowCandidates(account,now));
+ const eligible=new Set(directedCandidates(account,action,now));
  if(!Array.isArray(selectedIds)||!selectedIds.length)fail('EMPTY_SELECTION');
  if(new Set(selectedIds).size!==selectedIds.length||selectedIds.some(v=>!eligible.has(v)))fail('INELIGIBLE_SELECTION');
- return {schemaVersion:SCHEMA_VERSION,id:previewId,accountId:account.accountId,instanceId:account.instanceId,revision:account.revision,status:'pending',createdAt:now,expiresAt:now+300000,action,ids:[...selectedIds].sort()};
+ return {schemaVersion:SCHEMA_VERSION,id:previewId,accountId:account.accountId,instanceId:account.instanceId,revision:account.revision,status:'pending',createdAt:now,expiresAt:now+300000,action,...(action==='audit-unfollow'?{mutualIds:selectedIds.filter(id=>account.people[id].relation==='mutual').sort()}:{}),ids:[...selectedIds].sort()};
 }
 
 function validatePreview(account, preview, activeAccountId, now, enforceExpiry=true) {
@@ -239,9 +268,13 @@ function validatePreview(account, preview, activeAccountId, now, enforceExpiry=t
   if (now < preview.createdAt || enforceExpiry && now >= preview.expiresAt) return { ok: false, reason: 'EXPIRED' };
   if (preview.instanceId !== account.instanceId) return { ok: false, reason: 'RESTORED_ACCOUNT' };
   if (preview.revision !== account.revision) return { ok: false, reason: 'STATE_CHANGED' };
-  if(preview.action!==undefined&&!['follow-back','unfollow-selected'].includes(preview.action))return {ok:false,reason:'INVALID_ACTION'};
+  if(preview.action!==undefined&&!['follow-back','unfollow-selected','audit-unfollow'].includes(preview.action))return {ok:false,reason:'INVALID_ACTION'};
+  if (preview.action==='audit-unfollow') {
+    const mutual=preview.ids.filter(id=>account.people[id]?.relation==='mutual').sort();
+    if (JSON.stringify(preview.mutualIds)!==JSON.stringify(mutual)) return {ok:false,reason:'STATE_CHANGED'};
+  }
   if (!preview.action&&!hasCandidateEvidence(account)) return { ok: false, reason: 'INCOMPLETE_OBSERVATION' };
-  const eligible = new Set(preview.action==='follow-back'?selectFollowBackCandidates(account):preview.action==='unfollow-selected'?selectManagedUnfollowCandidates(account,now):candidatesInRange(account, preview.filter, now));
+  const eligible = new Set(preview.action?directedCandidates(account,preview.action,now):candidatesInRange(account, preview.filter, now));
   if (preview.ids.some(personId => !eligible.has(personId))) return { ok: false, reason: 'INELIGIBLE_SELECTION' };
   return { ok: true, ids: [...preview.ids], externalActionAuthorized: false };
 }

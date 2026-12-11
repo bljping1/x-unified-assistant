@@ -90,3 +90,14 @@ test('bio reasons preserve a specific matched term and avoid generic or negated 
   }
   assert.throws(()=>G.validate({posts:[],users:[{id:'1',handle:'test',followers:0,adultTerm:'任意个人资料'}]}));
 });
+
+test('an account selected by stable ID cannot inherit growth samples after its handle is reused', async () => {
+  const state = G.emptyState();
+  batch(state, [profile('1',true,'原创黄推')]);
+  state.accounts.me.meId = '99';
+  const cache = {'blue-friends:profile:42': {profile:{accountId:'42',handle:'me'}}};
+  const api = {storage:{local:{get:async()=>cache}}};
+  const audit = await readFollowingAudit(api,state,{initialAccountId:'42'},now);
+  assert.equal(audit.accountId,'42');
+  assert.equal(audit.counts.all,0);
+});

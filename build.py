@@ -11,7 +11,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 EXT = ROOT / 'extension'
-PACKAGE_ROOTS = {'extension', 'native', 'README.md'}
+PACKAGE_ROOTS = {'extension', 'native', 'README.md', '连接本机AI.command'}
+# Keep the release layout stable for users updating an unpacked installation.
+ARCHIVE_ROOT = 'X统一助手 2'
 
 def validate():
     manifest = json.loads((EXT / 'manifest.json').read_text())
@@ -52,7 +54,7 @@ def package():
                 continue
             if path.suffix in {'.pyc', '.pyo'}:
                 continue
-            archive.write(path, str(Path(ROOT.name) / path.relative_to(ROOT)))
+            archive.write(path, str(Path(ARCHIVE_ROOT) / relative))
     return {'file': str(target), 'bytes': target.stat().st_size, 'sha256': hashlib.sha256(target.read_bytes()).hexdigest()}
 
 if __name__ == '__main__':

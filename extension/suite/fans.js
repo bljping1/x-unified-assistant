@@ -7,7 +7,7 @@ const LEVELS = [['zombie', '疑似僵尸'], ['low', '低质量'], ['all', '全�
 const LEVEL_LABEL = {zombie: '疑似僵尸', low: '低质量', ok: '正常'};
 const age = t => { if (!t) return '—'; const d = Math.floor((Date.now() - t) / 86400000); return d < 60 ? `${d} 天` : d < 730 ? `${Math.floor(d / 30)} 个月` : `${Math.floor(d / 365)} 年`; };
 
-export function mountFans(root, {api = globalThis.chrome} = {}) {
+export function mountFans(root, {api = globalThis.chrome, initialAccountId = null} = {}) {
   const doc = root.ownerDocument, make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   if (!doc.querySelector('style[data-fans-css]')) {
     const css = make('style'); css.dataset.fansCss = 'true'; css.textContent = `
@@ -30,7 +30,7 @@ export function mountFans(root, {api = globalThis.chrome} = {}) {
       @media(max-width:760px){.fs-row{grid-template-columns:1fr 56px}.fs-why,.fs-stats{grid-column:1/-1;text-align:left}}`;
     doc.head.append(css);
   }
-  let disposed = false, level = 'zombie', sort = 'score', ticket = 0, lastRows = [], handle = '';
+  let disposed = false, level = 'zombie', sort = 'score', ticket = 0, lastRows = [], handle = '', viewer;
   const send = message => api.runtime.sendMessage(message);
   const btn = (text, cls = 'fs-small') => { const b = make('button', cls, text); b.type = 'button'; return b; };
   const setStatus = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
@@ -41,7 +41,10 @@ export function mountFans(root, {api = globalThis.chrome} = {}) {
   const sortSel = make('select'); for (const [v, t] of [['score', '按僵尸分'], ['seen', '按最近看到']]) { const o = make('option', '', t); o.value = v; sortSel.append(o); }
   sortSel.setAttribute('aria-label', '排序'); sortSel.onchange = () => { sort = sortSel.value; void load(); };
   const goX = btn('去 X 翻粉丝列表', 'fs-small primary'), refresh = btn('刷新'), copy = btn('复制名单');
-  bar.append(...levelBtns, sortSel, goX, refresh, copy);
+  const owner = make('select'), ownerLabel = make('label', '', '观察账号 ');
+  ownerLabel.append(owner);
+  owner.onchange = () => { viewer = owner.value || undefined; initialAccountId = null; void load(); };
+  bar.append(ownerLabel, ...levelBtns, sortSel, goX, refresh, copy);
   const status = make('p', 'fs-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const list = make('div', 'fs-list');
   const how = make('details'), steps = make('ol', 'fs-steps');
@@ -75,17 +78,24 @@ export function mountFans(root, {api = globalThis.chrome} = {}) {
   async function load() {
     const current = ++ticket;
     for (const b of levelBtns) b.setAttribute('aria-pressed', String(b.dataset.level === level));
-    let r; try { r = await send({type: 'X_SUITE_GROWTH_FANS', level, sort}); } catch { r = {ok: false, error: '扩展刚更新，请刷新这个页面'}; }
+    let r; try { r = await send({type: 'X_SUITE_GROWTH_FANS', viewer, initialAccountId, level, sort}); } catch { r = {ok: false, error: '扩展刚更新，请刷新这个页面'}; }
     if (disposed || current !== ticket) return;
     if (!r?.ok) { setStatus('读取失败：' + (r?.error || '未知错误'), true); return; }
     const f = r.fans; handle = f.handle || '';
+    if (f.accounts) {
+      owner.replaceChildren();
+      if (!handle) owner.add(new Option(f.accounts.length ? '请选择观察账号' : '等待识别 X 账号', ''));
+      for (const h of f.accounts) owner.add(new Option('@' + h, h));
+      owner.value = handle;
+    }
+    ownerLabel.hidden = !f.accounts;
     const pct = n => f.total ? Math.round(n / f.total * 100) + '%' : '—';
     cards.replaceChildren(card('', compact(f.total), f.myFollowers ? `已记录的粉丝（你共有 ${compact(f.myFollowers)} 粉丝）` : '已记录的粉丝'),
       card('zombie', `${f.counts.zombie}（${pct(f.counts.zombie)}）`, '疑似僵尸（60 分以上）'), card('low', `${f.counts.low}（${pct(f.counts.low)}）`, '低质量（35–59 分）'),
       card('ok', `${f.counts.ok}（${pct(f.counts.ok)}）`, '正常'));
     lastRows = f.rows;
     list.replaceChildren(...f.rows.map(row));
-    if (!f.total) { setStatus('还没有粉丝资料：点「去 X 翻粉丝列表」，在粉丝页往下滚一会儿，再回来点「刷新」。'); how.open = true; return; }
+    if (!f.total) { setStatus(!handle && f.accounts?.length ? '请选择要查看的观察账号。' : '还没有粉丝资料：点「去 X 翻粉丝列表」，在粉丝页往下滚一会儿，再回来点「刷新」。'); how.open = true; return; }
     const cover = f.myFollowers ? `，覆盖你粉丝的 ${Math.min(100, Math.round(f.total / f.myFollowers * 100))}%` : '';
     setStatus(`已记录 ${f.total} 个关注你的账号${cover}。${f.matched ? `这一档有 ${f.matched} 个${f.matched > f.rows.length ? `（显示前 ${f.rows.length} 个）` : ''}。` : '这一档没有账号。'}`);
   }

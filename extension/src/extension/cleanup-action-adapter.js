@@ -1,3 +1,4 @@
+import {matchesCleanupRelation} from '../core/relations.js';
 import {followBackClick} from '../collection/follow-back-click.js';
 import {cleanupClickStep} from '../collection/cleanup-click-step.js';
 // All steps stay pinned to one document. No retries of dispatches and no success
@@ -8,11 +9,11 @@ export function createCleanupActionAdapter({api,evidence,now=Date.now,wait=ms=>n
   readRelation:scope=>evidence.readRelation(scope),
   // Click guards re-read the pinned target, never reposition a claimed list row.
   readCurrentRelation:scope=>evidence.readRelation(scope),
-  async execute({taskId,accountId,personId,token,guard,action,onResultCheck}){
-   if(action!==undefined&&!['follow-back','unfollow-selected'].includes(action))throw Error('INVALID_ACTION');
+  async execute({taskId,accountId,personId,token,guard,action,mutualApproved=false,onResultCheck}){
+   if(action!==undefined&&!['follow-back','unfollow-selected','audit-unfollow'].includes(action))throw Error('INVALID_ACTION');
    const followBack=action==='follow-back',scope={taskId,accountId,personId};
    const before=await evidence.readRelation(scope);
-   if(!before.handle||(followBack?(before.following!==false||before.followedBy!==true):(before.following!==true||before.followedBy!==false)))throw Error('ACTION_PRECONDITION_CHANGED');
+   if(!before.handle||!matchesCleanupRelation(action,before,mutualApproved))throw Error('ACTION_PRECONDITION_CHANGED');
    const binding=await evidence.checkPage(scope);
    const same=async()=>{const page=await evidence.checkPage(scope);if(page.documentId!==binding.documentId||page.tabId!==binding.tabId||page.url!==binding.url)throw Error('DOCUMENT_CHANGED');};
    async function step(name){
@@ -69,7 +70,7 @@ export function createCleanupActionAdapter({api,evidence,now=Date.now,wait=ms=>n
    if(!ready)return observeResult();
    // Re-read explicit fields after opening the sheet, before destructive confirm.
    const fresh=await evidence.readRelation(scope);
-   if(fresh.following!==true||fresh.followedBy!==false||fresh.handle?.toLowerCase()!==before.handle.toLowerCase())throw Error('ACTION_PRECONDITION_CHANGED');
+   if(!matchesCleanupRelation(action,fresh,mutualApproved)||fresh.handle?.toLowerCase()!==before.handle.toLowerCase())throw Error('ACTION_PRECONDITION_CHANGED');
    if((await step('confirm'))?.dispatched!==true)throw Error('CONFIRM_DISPATCH_UNCONFIRMED');
    return observeResult();
   }

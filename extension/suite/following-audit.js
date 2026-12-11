@@ -1,6 +1,6 @@
 import './growth-core.js';
 import {openDatabase} from '../src/storage/database.js';
-import {isRecentProtected} from '../src/core/relations.js';
+import {auditRecentProtected,selectAuditUnfollowCandidates} from '../src/core/relations.js';
 import {cachedDisplayProfile} from '../ui/account-display.js';
 
 const G = globalThis.XSuiteGrowthCore;
@@ -13,6 +13,7 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
   const since = now - days * G.DAY, fresh = now - 7 * G.DAY;
   const people = relation?.people ?? {}, users = account?.users ?? {};
   const favorites = new Set(relation?.favorites);
+  const eligible = new Set(relation ? selectAuditUnfollowCandidates(relation,now) : []);
   const posts = new Map();
   for (const [id, p] of Object.entries(account?.posts ?? {})) {
     if (!p.t || p.t > now) continue;
@@ -35,7 +36,7 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
     const profileBioNewer = typeof p?.bio === 'string' && (p.profileObservedAt || 0) > (u.bioAt || 0);
     const adultTerm = profileBioNewer ? G.matchAdultBio(p.bio) : u.adultTerm;
     const adult = !!adultTerm || !!sample?.adultId;
-    const protection = favorites.has(id) ? '特别关注' : p && isRecentProtected(relation, p, now) ? '近期保护' : '';
+    const protection = favorites.has(id) ? '特别关注' : p && auditRecentProtected(relation, p, now) ? '近期保护' : '';
     const reasons = [];
     if (adultTerm) reasons.push('简介含「' + adultTerm + '」');
     if (sample?.adultId) reasons.push('近 90 天有媒体明确标注为成人内容');
@@ -58,7 +59,7 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
       if (activity === 'old' || activity === 'unknown') groups.push(activity);
     }
     for (const key of groups) counts[key]++;
-    if (groups.includes(group)) matches.push({id, handle: h, name: u.name || p?.name || h || id, reasons, activity, protection,
+    if (groups.includes(group)) matches.push({id, handle: h, name: u.name || p?.name || h || id, reasons, activity, protection, selectable:eligible.has(id), mutual:p?.relation==='mutual',
       latest, adultId: sample?.adultId || null, followAt: useRelation ? relAt : u.followAt, adult, bioAt: adultTerm ? (profileBioNewer ? p.profileObservedAt : u.bioAt) : null});
   }
   matches.sort((a, b) => Number(b.adult) - Number(a.adult) || b.followAt - a.followAt || a.id.localeCompare(b.id));
@@ -67,16 +68,32 @@ export function auditFollowing(account, relation, {days = 90, group = 'review', 
   return {counts, page, lastPage, rows: matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)};
 }
 
-export async function readFollowingAudit(api, state, options, now) {
-  const cached = cachedDisplayProfile(await api.storage.local.get('blue-friends:last-profile'));
-  const accounts = new Set(Object.keys(state.accounts));
+export async function resolveAuditAccount(api, state, {viewer: requestedViewer, initialAccountId}) {
+  const selectedId = requestedViewer === undefined ? G.id(initialAccountId) : null;
+  const keys = ['blue-friends:last-profile'];
+  if (selectedId) keys.push('blue-friends:profile:' + selectedId);
+  const cache = await api.storage.local.get(keys);
+  const cached = cachedDisplayProfile(cache, selectedId);
   const cachedHandle = G.handle(cached?.handle);
+  const accounts = new Set(Object.keys(state.accounts));
   if (cachedHandle) accounts.add(cachedHandle);
-  const viewer = options.viewer === undefined ? cachedHandle || (accounts.size === 1 ? [...accounts][0] : null) : G.handle(options.viewer);
-  if (options.viewer !== undefined && (!viewer || !accounts.has(viewer))) throw Error('所选观察账号不存在');
+  let viewer;
+  if (requestedViewer !== undefined) {
+    viewer = G.handle(requestedViewer);
+    if (!viewer || !accounts.has(viewer)) throw Error('所选观察账号不存在');
+  } else if (selectedId) {
+    viewer = cachedHandle || Object.keys(state.accounts).find(h => state.accounts[h].meId === selectedId) || null;
+  } else {
+    viewer = cachedHandle || (accounts.size === 1 ? [...accounts][0] : null);
+  }
+  const expectedId = selectedId || (viewer && viewer === cachedHandle ? cached.accountId : null);
   let account = viewer && Object.hasOwn(state.accounts, viewer) ? state.accounts[viewer] : null;
-  if (viewer === cachedHandle && cached && account?.meId && account.meId !== cached.accountId) account = null;
-  const accountId = account?.meId || (viewer && viewer === cachedHandle ? cached.accountId : null);
+  if (expectedId && account?.meId && account.meId !== expectedId) account = null;
+  return {viewer, account, accountId: expectedId || account?.meId || null, accounts: [...accounts].sort()};
+}
+
+export async function readFollowingAudit(api, state, options, now) {
+  const {viewer, accountId, account, accounts} = await resolveAuditAccount(api, state, options);
   let relation = null, db;
   if (accountId) {
     try {
@@ -87,5 +104,5 @@ export async function readFollowingAudit(api, state, options, now) {
       }
     } finally { db?.close(); }
   }
-  return {viewer, accounts: [...accounts].sort(), ...auditFollowing(account, relation, options, now)};
+  return {viewer, accountId, instanceId:relation?.instanceId ?? null, accounts, ...auditFollowing(account, relation, options, now)};
 }

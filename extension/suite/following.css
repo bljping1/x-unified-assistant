@@ -1,0 +1,35 @@
+.follow-audit>p:first-child{margin-top:0;color:var(--muted)}
+.audit-controls,.audit-filters,.audit-pager{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.audit-controls{align-items:end;gap:12px}
+.audit-controls label{font-size:13px;color:var(--muted)}
+.audit-controls select{width:auto;min-width:100px;margin-top:3px}
+.audit-controls a{padding:10px 4px}
+.audit-filters{margin-top:22px}
+.audit-filters button{padding:7px 11px}
+.audit-filters button[aria-pressed=true]{color:#174492;background:#edf3ff;border-color:#7f9dcc}
+.audit-status{color:var(--muted);margin:14px 0}
+.audit-list{padding:0;margin:0;list-style:none}
+.audit-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(160px,2.4fr) auto;align-items:center;gap:16px;border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+.audit-row small{display:block;margin-top:4px;color:#576a7c}
+.audit-evidence div{line-height:1.65}
+.audit-evidence b{color:#67511d}
+.audit-row a:hover,.audit-controls a:hover{text-decoration:underline}
+.audit-pager:not([hidden]){margin-top:12px}
+.audit-pager[hidden]{display:none}
+.audit-evidence>a{display:inline-block;margin:4px 12px 0 0}
+
+#relation-sections:not([hidden]),.audit-batch{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 16px}
+#relation-sections a{padding:8px 14px;text-decoration:none;color:inherit;border-radius:8px}
+#relation-sections a[aria-current=page]{background:#edf3ff;color:#174492;font-weight:650}
+.follow-audit{--muted:#526579;--line:#d9e3ec;background:white;padding:clamp(10px,2vw,22px);border-radius:12px}
+.follow-audit button,.audit-controls select{padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:white;color:#20394e}
+.follow-audit button:disabled{opacity:.55}
+.audit-batch button:last-child:not(:disabled){background:#1852b2;color:white}
+.audit-who{display:flex;align-items:start;gap:8px;min-width:0}
+.follow-audit input[type=checkbox]{width:16px;height:16px;flex:none}
+.audit-row>*{min-width:0}
+@media(max-width:720px){
+  .audit-row{grid-template-columns:minmax(0,1fr) auto;gap:7px 12px}
+  .audit-evidence{grid-column:1/-1;grid-row:2}
+  html[data-suite-embedded] body.workspace-app .content:has(.follow-audit){padding:10px!important}
+}

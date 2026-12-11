@@ -36,30 +36,32 @@ const page = users => ({ data: { user: { result: { timeline: { timeline: { instr
 
     const suite = await context.newPage(); suite.on('pageerror', e => errors.push(e.message));
     await suite.goto(`chrome-extension://${extId}/suite/index.html#fans`);
-    await suite.locator('.fs-row').first().waitFor();
-    assert.equal(await suite.locator('#page-title').innerText(), '粉丝体检');
-    const cards = await suite.locator('.fs-card').allInnerTexts();
+    const frame = suite.frameLocator('iframe.embedded');
+    await frame.locator('.fs-row').first().waitFor();
+    assert.equal(await suite.locator('#page-title').innerText(), '关系管理');
+    const cards = await frame.locator('.fs-card').allInnerTexts();
     assert.match(cards[0], /已记录的粉丝（你共有 40 粉丝）\s*4/); assert.match(cards[1], /2（50%）/); assert.match(cards[2], /1（25%）/); assert.match(cards[3], /1（25%）/);
-    assert.deepEqual(await suite.locator('.fs-who a').allInnerTexts(), ['@zombie12345678', '@bot_farm']);
-    const first = await suite.locator('.fs-row').first().innerText();
+    assert.deepEqual(await frame.locator('.fs-who a').allInnerTexts(), ['@zombie12345678', '@bot_farm']);
+    const first = await frame.locator('.fs-row').first().innerText();
     for (const want of ['100', '默认头像', '一条帖子都没发过', '注册不到 30 天', '粉丝 3 · 关注 2,000']) assert.ok(first.includes(want), want);
     await suite.screenshot({ path: path.join(artifacts, 'fans.png'), fullPage: true });
     results.push('PASS 粉丝体检页：分档统计、疑似僵尸列表、理由和资料');
 
-    await suite.getByRole('button', { name: '全部粉丝' }).click();
-    await suite.waitForFunction(() => document.querySelectorAll('.fs-row').length === 4);
-    assert.equal(await suite.locator('.fs-row').last().locator('.fs-who a').innerText(), '@old_writer');
-    await suite.getByRole('button', { name: '低质量' }).click();
-    await suite.waitForFunction(() => document.querySelectorAll('.fs-row').length === 1 && /quiet_guy/.test(document.querySelector('.fs-row').textContent));
+    await frame.getByRole('button', { name: '全部粉丝' }).click();
+    await frame.locator('.fs-row').nth(3).waitFor();
+    assert.equal(await frame.locator('.fs-row').last().locator('.fs-who a').innerText(), '@old_writer');
+    await frame.getByRole('button', { name: '低质量' }).click();
+    await frame.locator('.fs-row').filter({hasText:'@quiet_guy'}).waitFor();
+    assert.equal(await frame.locator('.fs-row').count(),1);
     results.push('PASS 切换疑似僵尸 / 低质量 / 全部');
 
     const popup = context.waitForEvent('request', { predicate: r => r.url() === 'https://x.com/bljping1/followers' });
-    await suite.getByRole('button', { name: '去 X 翻粉丝列表' }).click(); await popup;
+    await frame.getByRole('button', { name: '去 X 翻粉丝列表' }).click(); await popup;
     results.push('PASS 「去 X 翻粉丝列表」打开自己的粉丝页');
     assert.deepEqual(errors, []);
     results.push('PASS 无页面错误');
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } catch (error) {
     console.log(JSON.stringify({ status: 'FAIL', results, error: error.message, errors }, null, 2)); process.exitCode = 1;
-  } finally { await context.close(); }
+  } finally { await context.close(); fs.rmSync(profile, {recursive:true, force:true}); }
 })();

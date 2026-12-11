@@ -1,6 +1,5 @@
 import {remainingCleanupIds} from '../core/cleanup-continuation.js';
-import {selectManagedUnfollowCandidates,selectFollowBackCandidates} from '../core/relations.js';
-import {createPreview,createFollowBackPreview,createManagedUnfollowPreview,checkPreview,checkExecutionPreview} from '../core/relations.js';
+import {createPreview,directedCandidates,createDirectedPreview,checkPreview,checkExecutionPreview} from '../core/relations.js';
 export const CLEANUP_PREVIEW_KEY='blue-friends:cleanup-previews:v1';
 const fail=reason=>{throw Error(reason)};
 // Background-only confirmation store. An extension UI references IDs; it cannot
@@ -33,14 +32,14 @@ export function createCleanupPreviews(storage,{loadAccount,verifyAccount,resolve
    if(sourceTaskId){
     const source=ledger.tasks.find(t=>t.id===sourceTaskId);
     if(source?.accountId!==accountId||source.preview?.instanceId!==account.instanceId)fail('CONTINUATION_UNAVAILABLE');
-    action=source.preview.action==='follow-back'?'follow-back':'unfollow-selected';
-    const eligible=new Set(action==='follow-back'?selectFollowBackCandidates(account):selectManagedUnfollowCandidates(account,now()));
+    action=source.preview.action ?? 'unfollow-selected';
+    const eligible=new Set(directedCandidates(account,action,now()));
     const uncertain=new Set(ledger.tasks.flatMap(t=>t.accountId===accountId?t.items.filter(i=>i.status==='uncertain'&&!i.recheck).map(i=>i.personId):[]));
     selectedIds=remainingCleanupIds(source,ledger.tasks).filter(id=>eligible.has(id)&&!uncertain.has(id));
     if(!selectedIds.length)fail('NO_REMAINING_TARGETS');
    }
-   if(action!==undefined&&!['follow-back','unfollow-selected'].includes(action))fail('INVALID_ACTION');
-   const preview=action==='follow-back'?createFollowBackPreview(account,selectedIds,now(),uuid()):action==='unfollow-selected'?createManagedUnfollowPreview(account,selectedIds,now(),uuid()):createPreview(account,account.preferences,selectedIds,now(),uuid());
+   if(action!==undefined&&!['follow-back','unfollow-selected','audit-unfollow'].includes(action))fail('INVALID_ACTION');
+   const preview=action?createDirectedPreview(account,selectedIds,now(),uuid(),action):createPreview(account,account.preferences,selectedIds,now(),uuid());
    if(sourceTaskId)preview.sourceTaskId=sourceTaskId;
    const records=await read();
    // One live confirmation per document, including when the dialog is replaced.
